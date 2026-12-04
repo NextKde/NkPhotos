@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import Kos.Ui
 
 LiquidPopover {
     id: root
     required property var dialogs
+    required property Window targetWindow
     property var frozenIds: []
     property var firstEntry: ({})
     property string collectionId: ""
@@ -36,7 +38,8 @@ LiquidPopover {
     MenuSeparator {}
     LiquidPopoverItem { text: qsTr("Information…"); iconName: "info_circle"; enabled: root.frozenIds.length === 1; onTriggered: root.showInformation(root.frozenIds[0]) }
     LiquidPopoverItem { text: qsTr("Edit a copy in NkShot…"); visible: root.collectionMode !== "trash"; enabled: root.frozenIds.length === 1 && root.firstEntry.mediaType === "photo" && root.firstEntry.available && !editorBridge.busy; onTriggered: root.editPhoto(root.firstEntry) }
-    LiquidPopoverItem { text: qsTr("Open with…"); visible: root.collectionMode !== "trash"; enabled: root.frozenIds.length === 1 && root.firstEntry.available && !shareBridge.busy; onTriggered: shareBridge.openWith(root.firstEntry.url) }
+    LiquidPopoverItem { text: qsTr("Open with…"); visible: root.collectionMode !== "trash"; enabled: root.frozenIds.length === 1 && root.firstEntry.available && !shareBridge.busy; onTriggered: shareBridge.openWith(root.firstEntry.url, root.targetWindow) }
+    LiquidPopoverItem { objectName: "showInFolderAction"; text: qsTr("Show in file manager"); iconName: "folder"; visible: root.collectionMode !== "trash"; enabled: root.frozenIds.length === 1 && root.firstEntry.available && !shareBridge.busy; onTriggered: shareBridge.showInFolder(root.firstEntry.url) }
     LiquidPopoverItem { text: qsTr("Export originals…"); iconName: "square_arrow_up"; visible: root.collectionMode !== "trash"; enabled: root.canOrganize && !photoLibrary.busy; onTriggered: root.dialogs.exportItems(root.frozenIds) }
     MenuSeparator {}
     LiquidPopoverItem { text: root.allHidden ? qsTr("Unhide") : qsTr("Hide"); iconName: "eye_slash"; visible: root.collectionMode !== "trash"; enabled: root.canOrganize; onTriggered: photoLibrary.setHidden(root.frozenIds,!root.allHidden) }

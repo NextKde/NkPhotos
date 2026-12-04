@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "PhotoLibrary.h"
-#include <QtConcurrentRun>
 #include <QCollator>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImageReader>
 #include <QMimeDatabase>
-#include <QRegularExpression>
 #include <QPointer>
-#include <QElapsedTimer>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <QtConcurrentRun>
 #include <algorithm>
 
 namespace {
@@ -160,16 +161,38 @@ QVariant PhotoLibrary::data(const QModelIndex &index, int role) const
 }
 QVariantMap PhotoLibrary::entryMap(const PhotoEntry &item) const
 {
-    return {{"id",item.id},{"mediaId",item.id},{"name",item.name},{"url",item.url},{"path",item.source.path},
-            {"imageSource",item.available ? "image://photos/"+item.token : QString()},
-            {"bytes",item.source.bytes},{"modified",QDateTime::fromMSecsSinceEpoch(item.source.modified)},
-            {"date",QDateTime::fromMSecsSinceEpoch(item.date)},{"dateSource",item.dateSource},
-            {"mediaType",item.mediaType},{"title",item.title},{"description",item.description},{"keywords",item.keywords},
-            {"favorite",item.favorite},{"hidden",item.hidden},{"trashed",item.deletedAt>0},{"managed",item.managed},
-            {"available",item.available},{"width",item.width},{"height",item.height},{"duration",item.duration},
-            {"camera",item.camera},{"deletedAt",item.deletedAt ? QVariant(QDateTime::fromMSecsSinceEpoch(item.deletedAt)) : QVariant()},
-            {"importedAt",QDateTime::fromMSecsSinceEpoch(item.importedAt)},{"batchSelected",m_selection.contains(item.id)},
-            {"temporary",item.id.startsWith("session:")}};
+  return {{"id", item.id},
+          {"mediaId", item.id},
+          {"name", item.name},
+          {"url", item.url},
+          {"path", item.source.path},
+          {"imageSource",
+           item.available ? "image://photos/" + item.token : QString()},
+          {"bytes", item.source.bytes},
+          {"sizeLabel", QLocale().formattedDataSize(item.source.bytes)},
+          {"modified", QDateTime::fromMSecsSinceEpoch(item.source.modified)},
+          {"date", QDateTime::fromMSecsSinceEpoch(item.date)},
+          {"dateSource", item.dateSource},
+          {"mediaType", item.mediaType},
+          {"title", item.title},
+          {"description", item.description},
+          {"keywords", item.keywords},
+          {"favorite", item.favorite},
+          {"hidden", item.hidden},
+          {"trashed", item.deletedAt > 0},
+          {"managed", item.managed},
+          {"available", item.available},
+          {"width", item.width},
+          {"height", item.height},
+          {"duration", item.duration},
+          {"camera", item.camera},
+          {"deletedAt",
+           item.deletedAt
+               ? QVariant(QDateTime::fromMSecsSinceEpoch(item.deletedAt))
+               : QVariant()},
+          {"importedAt", QDateTime::fromMSecsSinceEpoch(item.importedAt)},
+          {"batchSelected", m_selection.contains(item.id)},
+          {"temporary", item.id.startsWith("session:")}};
 }
 QVariantMap PhotoLibrary::entry(const QString &id) const
 {
@@ -203,6 +226,58 @@ QStringList PhotoLibrary::fileFilters() const
     for (const auto &ext : m_extensions) globs.append("*."+ext);
     return {tr("Photos and videos (%1)").arg(globs.join(' ')),tr("All files (*)")};
 }
+QString PhotoLibrary::formatDateLabel(const QString &key,
+                                      const QLocale &locale) {
+  if (key.isEmpty())
+    return {};
+  const QDate date = QDate::fromString(key.size() == 4   ? key + "-01-01"
+                                       : key.size() == 7 ? key + "-01"
+                                                         : key,
+                                       Qt::ISODate);
+  if (!date.isValid())
+    return key;
+  if (key.size() == 10)
+    return locale.toString(date, QLocale::LongFormat);
+  if (locale.language() == QLocale::Chinese ||
+      locale.language() == QLocale::Japanese)
+    return locale.toString(date, key.size() == 4 ? "yyyy年" : "yyyy年M月");
+  if (locale.language() == QLocale::Korean)
+    return locale.toString(date, key.size() == 4 ? "yyyy년" : "yyyy년 M월");
+  const QString year = locale.toString(date, "yyyy");
+  if (key.size() == 4)
+    return year;
+  const QString month =
+      locale.standaloneMonthName(date.month(), QLocale::LongFormat);
+  const QString pattern = locale.dateFormat(QLocale::LongFormat);
+  return pattern.indexOf('y') < pattern.indexOf('M') ? year + ' ' + month
+                                                     : month + ' ' + year;
+}
+QVariantList PhotoLibrary::memories() const {
+  QVariantList memories = m_snapshot.memories;
+  for (auto &value : memories) {
+    auto memory = value.toMap();
+    const QString date = memory.value("dateKey").toString();
+    memory.insert("label", date.isEmpty() ? memory.value("name").toString()
+                                          : formatDateLabel(date));
+    value = memory;
+  }
+  return memories;
+}
+QVariantList PhotoLibrary::operationResults() const {
+  const QHash<QString, QString> labels{
+      {"done", tr("Completed")},      {"failed", tr("Failed")},
+      {"canceled", tr("Canceled")},   {"skipped", tr("Skipped")},
+      {"recovered", tr("Recovered")}, {"prepared", tr("Pending")},
+      {"ready", tr("Pending")}};
+  QVariantList results = m_operationResults;
+  for (auto &value : results) {
+    auto result = value.toMap();
+    result.insert("statusLabel",
+                  labels.value(result.value("status").toString()));
+    value = result;
+  }
+  return results;
+}
 QVariantList PhotoLibrary::dateGroups() const
 {
     QVariantList groups;
@@ -211,8 +286,13 @@ QVariantList PhotoLibrary::dateGroups() const
         const QString key=dateKey(e.date,m_dateView);
         if (!positions.contains(key)) {
             positions.insert(key,groups.size());
-            groups.append(QVariantMap{{"key",key},{"label",key},{"count",0},{"coverId",e.id},
-                                      {"imageSource",e.available ? "image://photos/"+e.token : QString()}});
+            groups.append(QVariantMap{
+                {"key", key},
+                {"label", formatDateLabel(key)},
+                {"count", 0},
+                {"coverId", e.id},
+                {"imageSource",
+                 e.available ? "image://photos/" + e.token : QString()}});
         }
         auto group=groups.at(positions.value(key)).toMap();
         group.insert("count",group.value("count").toInt()+1); groups[positions.value(key)]=group;
@@ -259,6 +339,68 @@ void PhotoLibrary::showCollection(const QString &mode,const QUrl &folder)
 }
 void PhotoLibrary::showAlbum(const QString &id) { changeCollection("album",{},id); }
 void PhotoLibrary::showMemory(const QString &id) { changeCollection("memory",{},id); }
+bool PhotoLibrary::startupFolderEnabled() const {
+  return m_settings.value("startupFolder/enabled", true).toBool();
+}
+QString PhotoLibrary::startupFolderPath() const {
+  const QString configured = m_settings.value("startupFolder/path").toString();
+  const QString path =
+      configured.isEmpty()
+          ? QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)
+          : configured;
+  // Some desktops disable Pictures by mapping it to HOME. Never scan all of
+  // HOME.
+  if (path.isEmpty() || QDir::cleanPath(path) == QDir::homePath())
+    return {};
+  return path;
+}
+QUrl PhotoLibrary::startupFolder() const {
+  const QString path = startupFolderPath();
+  return path.isEmpty() ? QUrl() : QUrl::fromLocalFile(path);
+}
+bool PhotoLibrary::configureStartupFolder(bool enabled, const QUrl &folder) {
+  if (!folder.isEmpty()) {
+    const QFileInfo info(folder.toLocalFile());
+    if (!folder.isLocalFile() || !info.isAbsolute() ||
+        (enabled && (!info.isDir() || !info.isReadable())) ||
+        info.isSymLink() || info.absoluteFilePath() == QDir::homePath()) {
+      m_message = tr("Choose an accessible local picture folder, not your "
+                     "entire home directory.");
+      emit changed();
+      return false;
+    }
+  }
+  m_settings.setValue("startupFolder/enabled", enabled);
+  m_settings.setValue("startupFolder/path",
+                      folder.isEmpty()
+                          ? QString()
+                          : QFileInfo(folder.toLocalFile()).absoluteFilePath());
+  persist();
+  emit startupFolderChanged();
+  if (enabled)
+    openStartupFolder();
+  return m_settings.status() == QSettings::NoError;
+}
+void PhotoLibrary::openStartupFolder() {
+  if (!startupFolderEnabled())
+    return;
+  const QUrl url = startupFolder();
+  const QFileInfo info(url.toLocalFile());
+  if (url.isEmpty() || !info.isDir() || !info.isReadable() || info.isSymLink())
+    return;
+  // Reopening an existing source must not undo the user's deleted-item
+  // exclusions.
+  enqueue([url](LibraryStore &store) {
+    const auto snapshot = store.snapshot();
+    for (const auto &folder : snapshot.folders)
+      if (folder.toMap().value("url").toUrl() == url)
+        return snapshot;
+    return store.addFolder(url);
+  });
+  showCollection("folder", url);
+  scheduleScan();
+  emit galleryRequested();
+}
 void PhotoLibrary::addFolder(const QUrl &url)
 {
     const QUrl normalized=QUrl::fromLocalFile(QFileInfo(url.toLocalFile()).absoluteFilePath());
@@ -267,11 +409,26 @@ void PhotoLibrary::addFolder(const QUrl &url)
 }
 void PhotoLibrary::removeFolder(const QUrl &url)
 {
+  if (url == startupFolder()) {
+    m_settings.setValue("startupFolder/enabled", false);
+    persist();
+    emit startupFolderChanged();
+  }
     enqueue([url](LibraryStore &store){return store.removeFolder(url);},tr("Removing folder reference…"));
     if(m_folder==url)showCollection("all");
 }
 void PhotoLibrary::relinkFolder(const QUrl &oldUrl,const QUrl &newUrl)
 {
+  if (oldUrl == startupFolder() && newUrl.isLocalFile() &&
+      QFileInfo(newUrl.toLocalFile()).isDir() &&
+      QFileInfo(newUrl.toLocalFile()).isReadable() &&
+      !QFileInfo(newUrl.toLocalFile()).isSymLink() &&
+      QFileInfo(newUrl.toLocalFile()).absoluteFilePath() != QDir::homePath()) {
+    m_settings.setValue("startupFolder/path",
+                        QFileInfo(newUrl.toLocalFile()).absoluteFilePath());
+    persist();
+    emit startupFolderChanged();
+  }
     enqueue([oldUrl,newUrl](LibraryStore &store){return store.relinkFolder(oldUrl,newUrl);},tr("Updating folder location…"));
     if(m_folder==oldUrl)showCollection("folder",newUrl);
     scheduleScan();

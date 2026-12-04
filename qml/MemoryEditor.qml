@@ -9,6 +9,8 @@ LibraryDialog {
     id: root
     objectName: "memoryEditor"
     property string memoryId: ""
+    property string originalName: ""
+    property string initialLabel: ""
     property var itemIds: []
     property string coverId: ""
     property url musicUrl
@@ -19,7 +21,8 @@ LibraryDialog {
     width: Math.min(580, parent ? parent.width - 32 : 580)
     function edit(memory) {
         memoryId = memory.id; itemIds = Array.from(memory.ids || []); coverId = memory.coverId || ""
-        nameField.text = memory.name || ""; seconds.value = Math.max(1, Math.round(memory.seconds || 5))
+        originalName = memory.name || ""; initialLabel = memory.label || originalName
+        nameField.text = initialLabel; seconds.value = Math.max(1, Math.round(memory.seconds || 5))
         musicUrl = memory.music || ""; muted.checked = !!memory.muted; open()
     }
     function moveItem(index, delta) {
@@ -56,13 +59,13 @@ LibraryDialog {
         ColumnLayout {
         id: editorContents
         width: parent.width; spacing: 12
-        LiquidTextField { id: nameField; Layout.fillWidth: true; materialForm: true; placeholderText: qsTr("Memory name"); Accessible.name: qsTr("Memory name") }
+        LiquidTextField { id: nameField; objectName: "memoryNameField"; Layout.fillWidth: true; materialForm: true; placeholderText: qsTr("Memory name"); Accessible.name: qsTr("Memory name") }
         RowLayout {
             Layout.fillWidth: true
             Label { text: qsTr("Seconds per photo"); color: AppTheme.text; font.pixelSize: 12 }
             SpinBox { id: seconds; from: 1; to: 60; editable: true; value: 5; Accessible.name: qsTr("Seconds per photo") }
             Item { Layout.fillWidth: true }
-            Label { text: qsTr("%1 items").arg(root.itemIds.length); color: AppTheme.mutedText; font.pixelSize: 12 }
+            Label { text: qsTr("%Ln items", "", root.itemIds.length); color: AppTheme.mutedText; font.pixelSize: 12 }
         }
         ListView {
             id: itemList; objectName: "memoryItemList"
@@ -98,7 +101,7 @@ LibraryDialog {
         RowLayout {
             Layout.alignment: Qt.AlignRight
             LiquidActionButton { text: qsTr("Cancel"); toolbarAction: true; materialForm: true; flat: true; onClicked: root.close() }
-            LiquidActionButton { text: qsTr("Save memory"); toolbarAction: true; materialForm: true; enabled: !!nameField.text.trim(); onClicked: { photoLibrary.updateMemory(root.memoryId,nameField.text.trim(),root.itemIds,root.coverId,seconds.value,root.musicUrl,muted.checked); root.close() } }
+            LiquidActionButton { objectName: "saveMemory"; text: qsTr("Save memory"); toolbarAction: true; materialForm: true; enabled: !!nameField.text.trim(); onClicked: { photoLibrary.updateMemory(root.memoryId,nameField.text.trim() === root.initialLabel ? root.originalName : nameField.text.trim(),root.itemIds,root.coverId,seconds.value,root.musicUrl,muted.checked); root.close() } }
         }
     }
     }
@@ -132,7 +135,7 @@ LibraryDialog {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 LiquidActionButton { text: qsTr("Cancel"); toolbarAction: true; materialForm: true; flat: true; onClicked: picker.close() }
-                LiquidActionButton { text: qsTr("Add %1 items").arg(root.pickingIds.length); toolbarAction: true; materialForm: true; enabled: root.pickingIds.length > 0; onClicked: { root.itemIds = root.itemIds.concat(root.pickingIds); if (!root.coverId && root.itemIds.length) root.coverId = root.itemIds[0]; picker.close() } }
+                LiquidActionButton { text: qsTr("Add %Ln items", "", root.pickingIds.length); toolbarAction: true; materialForm: true; enabled: root.pickingIds.length > 0; onClicked: { root.itemIds = root.itemIds.concat(root.pickingIds); if (!root.coverId && root.itemIds.length) root.coverId = root.itemIds[0]; picker.close() } }
             }
         }
     }

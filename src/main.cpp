@@ -1,26 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "PhotoLibrary.h"
 #include "EditorBridge.h"
-#include "ShareBridge.h"
-#include "ScreenshotCapture.h"
 #include "Instance.h"
+#include "LanguageSettings.h"
+#include "PhotoLibrary.h"
+#include "ScreenshotCapture.h"
+#include "ShareBridge.h"
+#include <QCommandLineParser>
+#include <QCryptographicHash>
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
-#include <QCryptographicHash>
-#include <QQuickWindow>
+#include <QDir>
+#include <QDirIterator>
+#include <QFileSystemWatcher>
 #include <QGuiApplication>
+#include <QIcon>
+#include <QImageReader>
+#include <QLockFile>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
-#include <QCommandLineParser>
 #include <QQuickStyle>
-#include <QImageReader>
-#include <QTranslator>
-#include <QLocale>
-#include <QDir>
-#include <QLockFile>
+#include <QQuickWindow>
 #include <QStandardPaths>
-#include <QIcon>
+#include <memory>
 
 int main(int argc, char **argv)
 {
@@ -34,6 +36,10 @@ int main(int argc, char **argv)
     parser.setApplicationDescription("NextKde photo browser and image viewer");
     parser.addHelpOption(); parser.addVersionOption();
     parser.addOption({"profile", "Use a separate settings/profile directory (development)","directory"});
+    parser.addOption(
+        {"qml-dir",
+         "Load QML from this directory and reload on save (development)",
+         "directory"});
     parser.addOption({"language", "Interface language: system, en or zh_CN","language","system"});
     parser.addOption({"screenshot", "Save this application window and exit (requires --profile)", "path"});
     parser.addOption({"screenshot-view", "View to capture: gallery, viewer, info, video, albums, memories, years, months, days, selection, trash, hidden, favorites, recent", "view", "gallery"});
@@ -66,12 +72,13 @@ int main(int argc, char **argv)
         || dimensions[0].toInt() > 3840 || dimensions[1].toInt() > 2160)) {
         qCritical("Window size must be between 740x480 and 3840x2160"); return 2;
     }
-    QTranslator translator;
     const QString language = parser.value("language");
-    if (language != "system" && language != "en" && language != "zh_CN") { qCritical("Unsupported language"); return 2; }
-    if (language == "zh_CN" || (language == "system" && QLocale::system().language() == QLocale::Chinese)) {
-        if (translator.load(":/i18n/nkphotos_zh_CN.qm")) app.installTranslator(&translator);
+    if (!LanguageSettings::supported(language)) {
+      qCritical("Unsupported language");
+      return 2;
     }
+    LanguageSettings languageSettings(parser.isSet("language") ? language
+                                                               : QString());
     const QString settingsDir = QFileInfo(QSettings().fileName()).absolutePath();
     QDir().mkpath(settingsDir);
     QStringList inputUrls;
@@ -98,11 +105,19 @@ int main(int argc, char **argv)
         settings.setValue("Window/windowWidth", dimensions[0].toInt());
         settings.setValue("Window/windowHeight", dimensions[1].toInt());
     }
+    const QString qmlDir =
+        parser.isSet("qml-dir")
+            ? QFileInfo(parser.value("qml-dir")).absoluteFilePath()
+            : QString();
+    if (!qmlDir.isEmpty() && !QFileInfo::exists(qmlDir + "/Main.qml")) {
+      qCritical("QML directory must contain Main.qml");
+      return 2;
+    }
     auto registry = std::make_shared<ImageRegistry>();
     PhotoLibrary library(registry);
     EditorBridge editor;
     ShareBridge share;
-    QQmlApplicationEngine engine;
+    std::unique_ptr<QQmlApplicationEngine> engine;
     Instance instance;
     if (bus.isConnected()) {
         if (!QDBusConnection::sessionBus().registerService(service)
@@ -114,25 +129,109 @@ int main(int argc, char **argv)
         QList<QUrl> items;
         for (const auto &url : urls) if (QUrl(url).isLocalFile()) items.append(QUrl(url));
         if (!items.isEmpty()) library.openFiles(items);
-        if (!engine.rootObjects().isEmpty()) {
-            auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-            if (window) { window->show(); window->raise(); window->requestActivate(); }
+        if (engine && !engine->rootObjects().isEmpty()) {
+          auto *window =
+              qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+          if (window) {
+            window->show();
+            window->raise();
+            window->requestActivate();
+          }
         }
     });
-    engine.addImageProvider("photos",new ImageProvider(registry));
-    engine.rootContext()->setContextProperty("photoLibrary",&library);
-    engine.rootContext()->setContextProperty("editorBridge",&editor);
-    engine.rootContext()->setContextProperty("shareBridge",&share);
     QObject::connect(&editor,&EditorBridge::copyCreated,&library,[&](const QUrl &url) { library.openFiles({url}); });
-    QObject::connect(&engine,&QQmlApplicationEngine::objectCreationFailed,&app,[] { QCoreApplication::exit(1); },Qt::QueuedConnection);
-    engine.loadFromModule("Nk.Photos","Main");
+    auto loadUi = [&] {
+      auto next = std::make_unique<QQmlApplicationEngine>();
+      next->addImageProvider("photos", new ImageProvider(registry));
+      next->rootContext()->setContextProperty("photoLibrary", &library);
+      next->rootContext()->setContextProperty("editorBridge", &editor);
+      next->rootContext()->setContextProperty("shareBridge", &share);
+      next->rootContext()->setContextProperty("languageSettings",
+                                              &languageSettings);
+      QQuickWindow *previous =
+          engine && !engine->rootObjects().isEmpty()
+              ? qobject_cast<QQuickWindow *>(engine->rootObjects().first())
+              : nullptr;
+      QVariantMap properties;
+      if (previous) {
+        for (const auto *name :
+             {"width", "height", "x", "y", "browserPage", "viewing"})
+          properties.insert(QString::fromLatin1(name),
+                            previous->property(name));
+        properties.insert("visible", false);
+        next->setInitialProperties(properties);
+      }
+      if (qmlDir.isEmpty())
+        next->loadFromModule("Nk.Photos", "Main");
+      else
+        next->load(QUrl::fromLocalFile(qmlDir + "/Main.qml"));
+      if (next->rootObjects().isEmpty()) {
+        qWarning("QML load failed; fix the source and save again to retry");
+        return false;
+      }
+      auto *window = qobject_cast<QQuickWindow *>(next->rootObjects().first());
+      const bool reloading = previous != nullptr;
+      const auto visibility =
+          previous ? previous->visibility() : QWindow::Windowed;
+      engine = std::move(next);
+      if (reloading && window) {
+        window->setVisibility(visibility);
+        window->requestActivate();
+      }
+      if (!qmlDir.isEmpty())
+        qInfo("QML loaded from %s", qPrintable(qmlDir));
+      return true;
+    };
+    if (!loadUi())
+      return 1;
+    QFileSystemWatcher qmlWatcher;
+    QTimer reloadTimer;
+    reloadTimer.setSingleShot(true);
+    reloadTimer.setInterval(200);
+    auto watchQml = [&] {
+      const auto oldFiles = qmlWatcher.files();
+      const auto oldDirs = qmlWatcher.directories();
+      if (!oldFiles.isEmpty())
+        qmlWatcher.removePaths(oldFiles);
+      if (!oldDirs.isEmpty())
+        qmlWatcher.removePaths(oldDirs);
+      QStringList paths{qmlDir};
+      QDirIterator entries(qmlDir,
+                           QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                           QDirIterator::Subdirectories);
+      while (entries.hasNext()) {
+        const QString path = entries.next();
+        if (entries.fileInfo().isDir() || path.endsWith(".qml") ||
+            path.endsWith(".js") || path.endsWith(".mjs"))
+          paths.append(path);
+      }
+      qmlWatcher.addPaths(paths);
+    };
+    if (!qmlDir.isEmpty() && screenshot.isEmpty()) {
+      watchQml();
+      QObject::connect(&qmlWatcher, &QFileSystemWatcher::fileChanged,
+                       &reloadTimer, [&] { reloadTimer.start(); });
+      QObject::connect(&qmlWatcher, &QFileSystemWatcher::directoryChanged,
+                       &reloadTimer, [&] { reloadTimer.start(); });
+      QObject::connect(&reloadTimer, &QTimer::timeout, &app, [&] {
+        watchQml();
+        loadUi();
+      });
+    }
     QList<QUrl> images;
     for (const auto &url : inputUrls) images.append(QUrl(url));
     if (!images.isEmpty()) QTimer::singleShot(0,&library,[&library,images] { library.openFiles(images); });
-    if (!screenshot.isEmpty() && !engine.rootObjects().isEmpty()) {
-        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-        if (!window) { qCritical("No application window to capture"); return 4; }
-        new ScreenshotCapture(window, &library, screenshot, screenshotView, &engine);
+    else if (screenshot.isEmpty())
+      library.openStartupFolder();
+    if (!screenshot.isEmpty() && !engine->rootObjects().isEmpty()) {
+      auto *window =
+          qobject_cast<QQuickWindow *>(engine->rootObjects().first());
+      if (!window) {
+        qCritical("No application window to capture");
+        return 4;
+      }
+      new ScreenshotCapture(window, &library, screenshot, screenshotView,
+                            engine.get());
     }
     return app.exec();
 }

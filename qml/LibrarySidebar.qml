@@ -7,6 +7,7 @@ import Kos.Ui
 Rectangle {
     id: root
     property string browserPage: "library"
+    property bool compactHeight: false
     signal navigate(string mode, url folder)
     signal browse(string page)
     signal addFolder()
@@ -22,7 +23,7 @@ Rectangle {
         clip: true; contentWidth: availableWidth
         ColumnLayout {
             width: parent.width; spacing: 2
-            Label { text: qsTr("Library"); color: AppTheme.mutedText; font.pixelSize: 11; Layout.leftMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: 8 }
+            Label { text: qsTr("Library"); color: AppTheme.mutedText; font.pixelSize: 11; Layout.leftMargin: 12; Layout.topMargin: 8; Layout.bottomMargin: root.compactHeight ? 6 : 8 }
             Repeater {
                 model: [
                     {key:"all",title:qsTr("All photos"),symbol:"photo_on_rectangle"},
@@ -38,13 +39,13 @@ Rectangle {
                     onClicked: root.navigate(modelData.key, "")
                 }
             }
-            Label { text: qsTr("Collections"); color: AppTheme.mutedText; font.pixelSize: 11; Layout.leftMargin: 12; Layout.topMargin: 22; Layout.bottomMargin: 8 }
+            Label { text: qsTr("Collections"); color: AppTheme.mutedText; font.pixelSize: 11; Layout.leftMargin: 12; Layout.topMargin: root.compactHeight ? 10 : 16; Layout.bottomMargin: root.compactHeight ? 4 : 6 }
             LibraryRow { Layout.fillWidth: true; text: qsTr("Albums"); symbol: "rectangle_stack"; highlighted: root.browserPage === "albums" || (root.browserPage === "library" && photoLibrary.mode === "album"); onClicked: root.browse("albums") }
             LibraryRow { Layout.fillWidth: true; text: qsTr("Memories"); symbol: "play_circle"; highlighted: root.browserPage === "memories" || (root.browserPage === "library" && photoLibrary.mode === "memory"); onClicked: root.browse("memories") }
             LibraryRow { Layout.fillWidth: true; text: qsTr("Hidden"); symbol: "eye_slash"; highlighted: root.browserPage === "library" && photoLibrary.mode === "hidden"; onClicked: root.navigate("hidden", "") }
             LibraryRow { Layout.fillWidth: true; text: qsTr("Recently deleted"); symbol: "trash"; highlighted: root.browserPage === "library" && photoLibrary.mode === "trash"; onClicked: root.navigate("trash", "") }
             RowLayout {
-                Layout.fillWidth: true; Layout.topMargin: 18; Layout.bottomMargin: 3
+                Layout.fillWidth: true; Layout.topMargin: root.compactHeight ? 10 : 16; Layout.bottomMargin: 3
                 Label { Layout.fillWidth: true; Layout.leftMargin: 12; text: qsTr("Folders"); color: AppTheme.mutedText; font.pixelSize: 11 }
                 PhotoAction { label: qsTr("Add folder…"); iconName: "plus"; onClicked: root.addFolder() }
             }
@@ -53,11 +54,11 @@ Rectangle {
                 delegate: Item {
                     id: folderRow
                     required property var modelData
-                    Layout.fillWidth: true; implicitHeight: 34
+                    Layout.fillWidth: true; implicitHeight: Math.max(28, folderLabel.implicitHeight)
                     HoverHandler { id: rowHover }
                     LibraryRow {
                         id: folderLabel
-                        anchors.left: parent.left; anchors.right: rowActions.left; height: parent.height
+                        anchors.fill: parent; rightPadding: rowActions.width + 12
                         text: folderRow.modelData.name || folderRow.modelData.path; symbol: "folder"
                         highlighted: root.browserPage === "library" && photoLibrary.mode === "folder" && photoLibrary.folder.toString() === folderRow.modelData.url.toString()
                         onClicked: root.navigate("folder", folderRow.modelData.url)

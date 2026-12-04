@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-#include "PhotoLibrary.h"
 #include "EditorBridge.h"
-#include <QtTest>
-#include <QTemporaryDir>
-#include <QSignalSpy>
+#include "LanguageSettings.h"
+#include "PhotoLibrary.h"
+#include <QDataStream>
+#include <QDir>
+#include <QFileInfo>
 #include <QImage>
 #include <QImageReader>
-#include <QFileInfo>
-#include <QDir>
-#include <QDataStream>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
 
 class PhotoTests : public QObject {
     Q_OBJECT
@@ -30,7 +31,159 @@ private slots:
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,profile.path());
         QImageReader::setAllocationLimit(128);
     }
-    void init() { QSettings().clear(); }
+    void init() {
+      QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                         profile.path() + '/' + QTest::currentTestFunction());
+      QSettings().clear();
+    }
+    void languagePreferencesAndRegionalFormats() {
+      QCOMPARE(LanguageSettings::resolve("system", {"zh-Hant-TW", "en-US"}),
+               QString("en"));
+      QCOMPARE(LanguageSettings::resolve("system", {"zh-Hans-CN", "en-US"}),
+               QString("zh_CN"));
+      QCOMPARE(LanguageSettings::resolve("system", {"fr-FR", "en-GB"}),
+               QString("en"));
+      QCOMPARE(LanguageSettings::resolve("en", {"zh-Hans-CN"}), QString("en"));
+      const QLocale region;
+      {
+        LanguageSettings language("en", QCoreApplication::applicationDirPath());
+        QVERIFY(!language.save("unsupported"));
+        QVERIFY(language.save("zh_CN"));
+        QCOMPARE(language.language(), QString("zh_CN"));
+        QCOMPARE(language.activeLanguage(), QString("en"));
+        QCOMPARE(
+            QCoreApplication::translate("GalleryView", "%Ln items", nullptr, 1),
+            QString("1 item"));
+        QCOMPARE(
+            QCoreApplication::translate("GalleryView", "%Ln items", nullptr, 2),
+            QString("2 items"));
+      }
+      {
+        LanguageSettings language({}, QCoreApplication::applicationDirPath());
+        QCOMPARE(language.activeLanguage(), QString("zh_CN"));
+        QCOMPARE(QCoreApplication::translate("Main", "All photos"),
+                 QString::fromUtf8("所有照片"));
+        QCOMPARE(QLocale(), region);
+      }
+      {
+        LanguageSettings override("en", QCoreApplication::applicationDirPath());
+        QCOMPARE(override.language(), QString("zh_CN"));
+        QCOMPARE(override.activeLanguage(), QString("en"));
+      }
+      QCOMPARE(QSettings().value("language").toString(), QString("zh_CN"));
+      const QLocale chinese("zh_CN"), english("en_US");
+      QCOMPARE(PhotoLibrary::formatDateLabel("2026-11", chinese),
+               QString::fromUtf8("2026年11月"));
+      QCOMPARE(PhotoLibrary::formatDateLabel("2026-11", english),
+               QString("November 2026"));
+      QCOMPARE(PhotoLibrary::formatDateLabel("2026-11-13", english),
+               english.toString(QDate(2026, 11, 13), QLocale::LongFormat));
+      QCOMPARE(PhotoLibrary::formatDateLabel("invalid", chinese),
+               QString("invalid"));
+      QTemporaryDir images;
+      PhotoLibrary model(std::make_shared<ImageRegistry>());
+      model.openFiles({QUrl::fromLocalFile(image(images.path(), "date.png"))});
+      QTRY_VERIFY(!model.loading());
+      model.setDateView("months");
+      const auto group = model.dateGroups().first().toMap();
+      const QString key =
+          model.selected().value("date").toDateTime().date().toString(
+              "yyyy-MM");
+      QCOMPARE(group.value("key").toString(), key);
+      model.setDateFilter(key);
+      QCOMPARE(model.dateFilter(), key);
+      QCOMPARE(model.dateFilterLabel(), PhotoLibrary::formatDateLabel(key));
+      QCOMPARE(model.selected().value("sizeLabel").toString(),
+               region.formattedDataSize(
+                   model.selected().value("bytes").toLongLong()));
+    }
+    void automaticMemoryLabelsAndOperationResults() {
+      LanguageSettings language("zh_CN",
+                                QCoreApplication::applicationDirPath());
+      QTemporaryDir images, destination;
+      for (int i = 0; i < 3; ++i)
+        QVERIFY(
+            !image(images.path(), QString("photo %1.png").arg(i)).isEmpty());
+      PhotoLibrary model(std::make_shared<ImageRegistry>());
+      model.addFolder(QUrl::fromLocalFile(images.path()));
+      QTRY_VERIFY(!model.loading());
+      QCOMPARE(model.memories().size(), 1);
+      const auto memory = model.memories().first().toMap();
+      const QString date = memory.value("dateKey").toString();
+      QVERIFY(QDate::fromString(date, Qt::ISODate).isValid());
+      QCOMPARE(memory.value("name").toString(), date);
+      QCOMPARE(memory.value("label").toString(),
+               PhotoLibrary::formatDateLabel(date));
+      const auto ids = memory.value("ids").toStringList();
+      const QString customName = "2001-02-03";
+      model.updateMemory(memory.value("id").toString(), customName, ids,
+                         ids.first(), 4, {}, true);
+      QTRY_VERIFY(!model.loading());
+      QCOMPARE(model.memories().first().toMap().value("name").toString(),
+               customName);
+      QCOMPARE(model.memories().first().toMap().value("label").toString(),
+               customName);
+      model.createMemory(date, ids);
+      QTRY_VERIFY(!model.loading());
+      QCOMPARE(model.memories().size(), 2);
+      for (const auto &item : model.memories()) {
+        const auto edited = item.toMap();
+        QVERIFY(!edited.contains("dateKey"));
+        QCOMPARE(edited.value("label"), edited.value("name"));
+      }
+      model.exportOriginals({ids.first()},
+                            QUrl::fromLocalFile(destination.path()));
+      QTRY_VERIFY(!model.loading());
+      QCOMPARE(model.operationResults().size(), 1);
+      const auto result = model.operationResults().first().toMap();
+      QCOMPARE(result.value("status").toString(), QString("done"));
+      QCOMPARE(result.value("statusLabel").toString(),
+               QString::fromUtf8("已完成"));
+      QCOMPARE(QDir(destination.path()).entryList(QDir::Files).size(), 1);
+      QCOMPARE(QDir(images.path()).entryList(QDir::Files).size(), 3);
+    }
+    void startupFolderPersistsAndRespectsRemoval() {
+      QTemporaryDir pictures;
+      const auto original = image(pictures.path(), "startup photo.png");
+      const auto url = QUrl::fromLocalFile(pictures.path());
+      {
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        QVERIFY(model.configureStartupFolder(true, url));
+        QTRY_VERIFY(!model.loading());
+        QTRY_COMPARE(model.rowCount(), 1);
+        QCOMPARE(model.folder(), url);
+        QVERIFY(QFileInfo::exists(original));
+      }
+      {
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        QCOMPARE(model.startupFolder(), url);
+        QVERIFY(model.startupFolderEnabled());
+        model.openStartupFolder();
+        QTRY_VERIFY(!model.loading());
+        QTRY_COMPARE(model.rowCount(), 1);
+        model.removeFolder(url);
+        QVERIFY(!model.startupFolderEnabled());
+        QTRY_VERIFY(!model.loading());
+        QVERIFY(QFileInfo::exists(original));
+      }
+      {
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        model.openStartupFolder();
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.mode(), QString("all"));
+        QVERIFY(!model.configureStartupFolder(
+            true, QUrl("https://example.com/photos")));
+      }
+      QSettings settings;
+      settings.setValue("startupFolder/enabled", true);
+      settings.setValue("startupFolder/path", pictures.path() + "/absent");
+      settings.sync();
+      PhotoLibrary missing(std::make_shared<ImageRegistry>());
+      missing.openStartupFolder();
+      QTRY_VERIFY(!missing.loading());
+      QCOMPARE(missing.mode(), QString("all"));
+      QVERIFY(!QFileInfo::exists(pictures.path() + "/absent"));
+    }
     void scannerUsesLiteralPathsAndDoesNotRecurse() {
         QTemporaryDir dir;
         const auto original = image(dir.path(),"中文 % #\nphoto.png");
@@ -104,22 +257,40 @@ private slots:
     void foldersFavoritesAndRemovalPreserveOriginals() {
         QTemporaryDir dir; const auto path = image(dir.path(),"photo.png");
         auto registry = std::make_shared<ImageRegistry>();
+        QString mediaId;
         {
             PhotoLibrary model(registry);
             model.addFolder(QUrl::fromLocalFile(dir.path()));
             QTRY_VERIFY_WITH_TIMEOUT(!model.loading(),5000);
             QCOMPARE(model.rowCount(),1);
             model.select(0); model.toggleFavorite();
-            QVERIFY(model.selected().value("favorite").toBool());
-            model.removeFolder(QUrl::fromLocalFile(dir.path()));
-            QTRY_VERIFY_WITH_TIMEOUT(!model.loading(),5000);
-            QVERIFY(QFileInfo::exists(path));
-            QCOMPARE(model.folders().size(),0);
+            QTRY_VERIFY(!model.loading());
+            QTRY_VERIFY(model.selected().value("favorite").toBool());
+            mediaId = model.selected().value("id").toString();
+        }
+        {
+          PhotoLibrary model(registry);
+          model.showCollection("favorites");
+          QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+          QCOMPARE(model.rowCount(), 1);
+          model.removeFolder(QUrl::fromLocalFile(dir.path()));
+          QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+          QVERIFY(QFileInfo::exists(path));
+          QCOMPARE(model.folders().size(), 0);
+          QCOMPARE(model.rowCount(), 0);
         }
         PhotoLibrary restored(registry);
         restored.showCollection("favorites");
         QTRY_VERIFY_WITH_TIMEOUT(!restored.loading(),5000);
+        QCOMPARE(restored.rowCount(), 0);
+        restored.addFolder(QUrl::fromLocalFile(dir.path()));
+        QTRY_VERIFY_WITH_TIMEOUT(!restored.loading(), 5000);
+        restored.showCollection("favorites");
         QCOMPARE(restored.rowCount(),1);
+        restored.select(0);
+        QCOMPARE(restored.selected().value("id").toString(), mediaId);
+        QVERIFY(restored.selected().value("favorite").toBool());
+        QVERIFY(QFileInfo::exists(path));
     }
     void rapidCollectionChangesDiscardStaleScans() {
         QTemporaryDir first,second;

@@ -6,6 +6,9 @@ import Kos.Ui
 
 FocusScope {
     id: root
+    property int topInset: 0
+    readonly property real scrollOffset: grid.contentY - grid.originY
+    function restoreScrollOffset(offset) { grid.contentY = grid.originY + Math.max(0, Math.min(offset, Math.max(0, grid.contentHeight - grid.height))) }
     property int tileSize: 170
     property bool showNames: false
     property bool cropThumbnails: true
@@ -18,12 +21,12 @@ FocusScope {
     property real resetY: 0
     Connections {
         target: photoLibrary
-        function onModelAboutToBeReset() { root.resetY = grid.contentY; root.resetKey = root.displayedKey }
+        function onModelAboutToBeReset() { root.resetY = root.scrollOffset; root.resetKey = root.displayedKey }
         function onModelReset() {
             const retain = root.resetKey === root.queryKey
             const y = root.resetY
             root.displayedKey = root.queryKey
-            if (retain) Qt.callLater(function() { grid.contentY = Math.max(0,Math.min(y,Math.max(0,grid.contentHeight-grid.height))) })
+            if (retain) Qt.callLater(function() { root.restoreScrollOffset(y) })
         }
         function onChanged() { root.displayedKey = root.queryKey }
     }
@@ -35,39 +38,23 @@ FocusScope {
     signal createDateMemory(string key, string label)
     signal collectionActions(Item anchor)
     signal playMemory()
+    function revealSelection() {
+        grid.positionViewAtIndex(photoLibrary.selectedIndex, GridView.Contain)
+        Qt.callLater(function() {
+            const item = grid.currentItem
+            if (item && item.y - grid.contentY < root.topInset + 8)
+                grid.contentY = item.y - root.topInset - 8
+        })
+    }
     function moveSelection(delta, modifiers) {
         const target = Math.max(0, Math.min(photoLibrary.count - 1, photoLibrary.selectedIndex + delta))
         if (modifiers & Qt.ShiftModifier) photoLibrary.selectForBatch(target, modifiers)
         else photoLibrary.selectForBatch(target, 0)
-        grid.positionViewAtIndex(photoLibrary.selectedIndex, GridView.Contain)
+        revealSelection()
     }
     function durationLabel(seconds) { const n = Math.max(0, Math.floor((seconds || 0) / 1000)); return Math.floor(n / 60) + ":" + (n % 60 < 10 ? "0" : "") + n % 60 }
     ColumnLayout {
-        anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 20; spacing: 0
-        RowLayout {
-            Layout.fillWidth: true; Layout.preferredHeight: 50; spacing: 10
-            Label { Layout.fillWidth: true; text: photoLibrary.loading ? qsTr("Loading…") : qsTr("%1 items").arg(photoLibrary.count); color: AppTheme.mutedText; font.pixelSize: 12; elide: Text.ElideRight }
-            LiquidSegmentedControl {
-                objectName: "dateViewSelector"
-                Layout.preferredWidth: Math.min(266, root.width * .55); implicitHeight: 30
-                visible: photoLibrary.mode !== "trash" && photoLibrary.mode !== "memory"
-                materialForm: true; labels: [qsTr("Years"),qsTr("Months"),qsTr("Days"),qsTr("All")]
-                currentIndex: ["years","months","days","all"].indexOf(photoLibrary.dateView)
-                onSelectionRequested: index => photoLibrary.dateView = ["years","months","days","all"][index]
-            }
-            PhotoAction { visible: photoLibrary.mode === "memory"; label: qsTr("Play memory"); iconName: "play_fill"; enabled: photoLibrary.count > 0; onClicked: root.playMemory() }
-            PhotoAction { id: collectionButton; visible: photoLibrary.mode === "album" || photoLibrary.mode === "memory"; label: qsTr("Collection actions"); iconName: "ellipsis"; onClicked: root.collectionActions(collectionButton) }
-        }
-        RowLayout {
-            visible: !!photoLibrary.dateFilter; Layout.fillWidth: true; Layout.bottomMargin: 8
-            Label { Layout.fillWidth: true; text: photoLibrary.dateFilter; color: AppTheme.text; font.pixelSize: 17; font.weight: Font.DemiBold }
-            LiquidActionButton { text: qsTr("All dates"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.dateFilter = "" }
-        }
-        Label {
-            Layout.fillWidth: true; Layout.bottomMargin: 12; visible: photoLibrary.mode === "trash" || photoLibrary.mode === "hidden"
-            text: photoLibrary.mode === "trash" ? qsTr("Items remain recoverable for 30 days. External originals are never deleted.") : qsTr("Hidden items are excluded from your library and memory suggestions. This view is not password protected.")
-            color: AppTheme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap
-        }
+        anchors.fill: parent; anchors.leftMargin: 12; anchors.rightMargin: 12; spacing: 0
         Item {
             Layout.fillWidth: true; Layout.fillHeight: true
             GridView {
@@ -75,6 +62,32 @@ FocusScope {
                 objectName: "photoGrid"
                 anchors.fill: parent; clip: true; visible: !root.grouped
                 model: photoLibrary
+                header: Item {
+                    width: grid.width
+                    height: root.topInset + metadata.implicitHeight + 8
+                    onHeightChanged: if (grid.atYBeginning) Qt.callLater(function() { grid.positionViewAtBeginning() })
+                    ColumnLayout {
+                        id: metadata
+                        anchors.left: parent.left; anchors.right: parent.right
+                        anchors.top: parent.top; anchors.topMargin: root.topInset
+                        spacing: 8
+                        RowLayout {
+                            visible: !!photoLibrary.dateFilter; Layout.fillWidth: true; Layout.bottomMargin: 8
+                            Label { Layout.fillWidth: true; text: photoLibrary.dateFilterLabel; color: AppTheme.text; font.pixelSize: 17; font.weight: Font.DemiBold }
+                            LiquidActionButton { text: qsTr("All dates"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.dateFilter = "" }
+                        }
+                        Label {
+                            Layout.fillWidth: true; Layout.bottomMargin: 12; visible: photoLibrary.mode === "trash" || photoLibrary.mode === "hidden"
+                            text: photoLibrary.mode === "trash" ? qsTr("Items remain recoverable here for 30 days. This is separate from the system Trash. External originals are never deleted.") : qsTr("Hidden items are excluded from your library and memory suggestions. This view is not password protected.")
+                            color: AppTheme.mutedText; font.pixelSize: 12; wrapMode: Text.Wrap
+                        }
+                        RowLayout {
+                            visible: photoLibrary.mode === "memory" || photoLibrary.mode === "album"
+                            PhotoAction { visible: photoLibrary.mode === "memory"; label: qsTr("Play memory"); iconName: "play_fill"; enabled: photoLibrary.count > 0; onClicked: root.playMemory() }
+                            PhotoAction { id: collectionButton; label: qsTr("Collection actions"); iconName: "ellipsis"; onClicked: root.collectionActions(collectionButton) }
+                        }
+                    }
+                }
                 readonly property int columns: Math.max(1, Math.floor(width / root.tileSize))
                 cellWidth: width / columns; cellHeight: cellWidth + (root.showNames ? 25 : 0)
                 cacheBuffer: 0; currentIndex: photoLibrary.selectedIndex
@@ -110,7 +123,7 @@ FocusScope {
                             Label { text: tile.model.available ? qsTr("Cannot preview") : qsTr("File unavailable"); color: AppTheme.mutedText; font.pixelSize: 11 }
                         }
                         Rectangle { anchors.fill: parent; color: AppTheme.text; opacity: pointer.containsMouse && !tile.selected ? .06 : 0 }
-                        Rectangle { anchors.fill: parent; visible: tile.selected || tile.focused; color: "transparent"; border.width: tile.selected ? 3 : 2; border.color: tile.selected ? AppTheme.accent : AppTheme.withAlpha(AppTheme.accent,.65) }
+                        Rectangle { anchors.fill: parent; visible: tile.selected || tile.focused; radius: frame.radius; color: "transparent"; border.width: tile.selected ? 3 : 2; border.color: tile.selected ? AppTheme.accent : AppTheme.withAlpha(AppTheme.accent,.65) }
                         Rectangle {
                             anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 8
                             width: 22; height: 22; radius: 11; visible: root.selectionMode || tile.selected
@@ -149,12 +162,12 @@ FocusScope {
                 ScrollBar.vertical: ScrollBar {}
             }
             DateBrowser {
-                anchors.fill: parent; visible: root.grouped
+                anchors.fill: parent; visible: root.grouped; topInset: root.topInset
                 onOpenDate: key => { photoLibrary.dateFilter = key; photoLibrary.dateView = photoLibrary.dateView === "years" ? "months" : photoLibrary.dateView === "months" ? "days" : "all" }
                 onCreateMemory: (key, label) => root.createDateMemory(key, label)
             }
             ColumnLayout {
-                anchors.centerIn: parent; width: Math.min(340,parent.width - 24); spacing: 16
+                anchors.centerIn: parent; anchors.verticalCenterOffset: root.topInset / 2; width: Math.min(340,parent.width - 24); spacing: 16
                 visible: photoLibrary.count === 0 && !photoLibrary.loading
                 VectorIcon { Layout.alignment: Qt.AlignHCenter; name: photoLibrary.mode === "favorites" ? "heart" : photoLibrary.mode === "trash" ? "trash" : "photo_on_rectangle"; size: 42; color: AppTheme.mutedText }
                 Label {
@@ -176,10 +189,10 @@ FocusScope {
             BusyIndicator { anchors.centerIn: parent; visible: photoLibrary.loading && photoLibrary.count === 0; running: visible }
         }
         RowLayout {
-            Layout.fillWidth: true; Layout.preferredHeight: 42; spacing: 8
+            Layout.fillWidth: true; Layout.preferredHeight: 36; spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: photoLibrary.selectionCount > 0 ? qsTr("%1 selected").arg(photoLibrary.selectionCount) : photoLibrary.selected.title || photoLibrary.selected.name || ""
+                text: photoLibrary.selectionCount > 0 ? qsTr("%Ln selected", "", photoLibrary.selectionCount) : photoLibrary.loading ? qsTr("Loading…") : qsTr("%Ln items", "", photoLibrary.count)
                 textFormat: Text.PlainText; elide: Text.ElideMiddle; color: photoLibrary.selectionCount > 0 ? AppTheme.text : AppTheme.mutedText; font.pixelSize: 12
             }
             LiquidActionButton { visible: photoLibrary.selectionCount > 0; text: qsTr("Clear"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.clearSelection() }

@@ -4,6 +4,7 @@
 #include <QAbstractListModel>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
+#include <QLocale>
 #include <QSettings>
 #include <QThreadPool>
 #include <QTimer>
@@ -21,6 +22,7 @@ class PhotoLibrary : public QAbstractListModel {
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY changed)
     Q_PROPERTY(bool newestFirst READ newestFirst WRITE setNewestFirst NOTIFY changed)
     Q_PROPERTY(QString dateFilter READ dateFilter WRITE setDateFilter NOTIFY changed)
+    Q_PROPERTY(QString dateFilterLabel READ dateFilterLabel NOTIFY changed)
     Q_PROPERTY(QString mediaFilter READ mediaFilter WRITE setMediaFilter NOTIFY changed)
     Q_PROPERTY(QString dateView READ dateView WRITE setDateView NOTIFY changed)
     Q_PROPERTY(QVariantList dateGroups READ dateGroups NOTIFY changed)
@@ -37,7 +39,13 @@ class PhotoLibrary : public QAbstractListModel {
     Q_PROPERTY(QVariantList operationResults READ operationResults NOTIFY operationChanged)
     Q_PROPERTY(QString message READ message NOTIFY changed)
     Q_PROPERTY(QStringList fileFilters READ fileFilters CONSTANT)
-public:
+    Q_PROPERTY(bool startupFolderEnabled READ startupFolderEnabled NOTIFY
+                   startupFolderChanged)
+    Q_PROPERTY(
+        QUrl startupFolder READ startupFolder NOTIFY startupFolderChanged)
+    Q_PROPERTY(QString startupFolderPath READ startupFolderPath NOTIFY
+                   startupFolderChanged)
+  public:
     enum Roles { NameRole = Qt::UserRole + 1, UrlRole, ImageRole, FavoriteRole, ModifiedRole,
                  IdRole, MediaTypeRole, DateRole, DateSourceRole, TitleRole, HiddenRole,
                  TrashedRole, AvailableRole, ManagedRole, WidthRole, HeightRole,
@@ -54,6 +62,9 @@ public:
     QString search() const { return m_search; }
     bool newestFirst() const { return m_newestFirst; }
     QString dateFilter() const { return m_dateFilter; }
+    QString dateFilterLabel() const { return formatDateLabel(m_dateFilter); }
+    static QString formatDateLabel(const QString &key,
+                                   const QLocale &locale = QLocale());
     QString mediaFilter() const { return m_mediaFilter; }
     QString dateView() const { return m_dateView; }
     QVariantList dateGroups() const;
@@ -62,14 +73,19 @@ public:
     QStringList selectedIds() const;
     int selectionCount() const { return m_selection.size(); }
     QVariantList albums() const { return m_snapshot.albums; }
-    QVariantList memories() const { return m_snapshot.memories; }
+    QVariantList memories() const;
     bool loading() const { return m_loading; }
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
     QString operationText() const { return m_operationText; }
-    QVariantList operationResults() const { return m_operationResults; }
+    QVariantList operationResults() const;
     QString message() const { return m_message; }
     QStringList fileFilters() const;
+    bool startupFolderEnabled() const;
+    QUrl startupFolder() const;
+    QString startupFolderPath() const;
+    Q_INVOKABLE bool configureStartupFolder(bool enabled, const QUrl &folder);
+    Q_INVOKABLE void openStartupFolder();
     void setSearch(const QString &value);
     void setNewestFirst(bool value);
     void setDateFilter(const QString &value);
@@ -123,6 +139,7 @@ public:
 signals:
     void changed();
     void foldersChanged();
+    void startupFolderChanged();
     void collectionsChanged();
     void selectionChanged();
     void operationChanged();

@@ -2,6 +2,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Effects
 import Kos.Ui
 
 Item {
@@ -39,7 +40,10 @@ Item {
                 Rectangle {
                     id: cover
                     x: 6; y: 6; width: parent.width - 12; height: root.memories ? width * .72 : width
-                    radius: root.memories ? 14 : 8; color: AppTheme.contentSecondaryBackground; clip: true
+                    radius: root.memories ? 12 : 8; color: AppTheme.contentSecondaryBackground; clip: true
+                    layer.enabled: GraphicsInfo.api !== GraphicsInfo.Software
+                    layer.effect: MultiEffect { maskEnabled: true; maskSource: coverMask }
+                    Rectangle { id: coverMask; anchors.fill: parent; radius: cover.radius; visible: false; layer.enabled: true; color: "white" }
                     Image { anchors.fill: parent; source: card.modelData.imageSource ? card.modelData.imageSource + "/thumb" : ""; asynchronous: true; sourceSize: Qt.size(512,512); fillMode: Image.PreserveAspectCrop }
                     VectorIcon { anchors.centerIn: parent; visible: !card.modelData.imageSource; name: root.memories ? "play_circle" : "photo_on_rectangle"; size: 36; color: AppTheme.mutedText }
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openCollection(card.modelData) }
@@ -48,17 +52,17 @@ Item {
                         anchors.centerIn: parent
                         VectorIcon { anchors.centerIn: parent; name: "play_fill"; size: 22; color: "white" }
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.playMemory(card.modelData) }
-                        Accessible.role: Accessible.Button; Accessible.name: qsTr("Play %1").arg(card.modelData.name)
+                        Accessible.role: Accessible.Button; Accessible.name: qsTr("Play %1").arg((card.modelData.label || card.modelData.name))
                         Accessible.onPressAction: root.playMemory(card.modelData)
                     }
                 }
                 Column {
                     anchors.top: cover.bottom; anchors.topMargin: 10; anchors.left: cover.left; anchors.right: actions.left; spacing: 4
-                    Label { width: parent.width; text: card.modelData.name; textFormat: Text.PlainText; elide: Text.ElideRight; color: AppTheme.text; font.pixelSize: 14; font.weight: Font.Medium }
-                    Label { text: qsTr("%1 items").arg(card.modelData.count); color: AppTheme.mutedText; font.pixelSize: 12 }
+                    Label { width: parent.width; text: (card.modelData.label || card.modelData.name); textFormat: Text.PlainText; elide: Text.ElideRight; color: AppTheme.text; font.pixelSize: 14; font.weight: Font.Medium }
+                    Label { text: qsTr("%Ln items", "", card.modelData.count); color: AppTheme.mutedText; font.pixelSize: 12 }
                 }
                 PhotoAction { id: actions; anchors.right: cover.right; anchors.top: cover.bottom; anchors.topMargin: 5; label: qsTr("Collection actions"); iconName: "ellipsis"; onClicked: root.collectionActions(card.modelData, actions) }
-                Accessible.role: Accessible.Button; Accessible.name: card.modelData.name
+                Accessible.role: Accessible.Button; Accessible.name: (card.modelData.label || card.modelData.name)
                 Accessible.onPressAction: root.openCollection(card.modelData)
             }
             ScrollBar.vertical: ScrollBar {}

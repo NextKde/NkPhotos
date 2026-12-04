@@ -310,6 +310,15 @@ LibrarySnapshot LibraryStore::snapshot()
         while(pending.next())result.results.append(QVariantMap{{"id",pending.value(0)},
             {"url",QUrl::fromLocalFile(pending.value(1).toString())},{"status",pending.value(2)},{"error",pending.value(3)}});
     }
+    QHash<QString, QString> automaticDates;
+    const QString datePrefix = QStringLiteral("auto_date_memory/");
+    QSqlQuery markers(m_db);
+    if (markers.exec("SELECT key,value FROM settings WHERE key GLOB "
+                     "'auto_date_memory/*'"))
+      while (markers.next())
+        automaticDates.insert(
+            markers.value(1).toString(),
+            markers.value(0).toString().mid(datePrefix.size()));
     auto collection = [&](bool memory) {
         QVariantList list;
         QSqlQuery collections(m_db);
@@ -333,9 +342,13 @@ LibrarySnapshot LibraryStore::snapshot()
             QVariantMap map{{"id",id},{"name",collections.value("name")},{"coverId",cover},
                             {"imageSource",image},{"count",ids.size()},{"ids",ids}};
             if (memory) {
-                map.insert("seconds",collections.value("seconds"));
-                map.insert("music",QUrl(collections.value("music").toString()));
-                map.insert("muted",collections.value("muted").toBool());
+              const QString date = automaticDates.value(id);
+              if (!date.isEmpty() &&
+                  collections.value("name").toString() == date)
+                map.insert("dateKey", date);
+              map.insert("seconds", collections.value("seconds"));
+              map.insert("music", QUrl(collections.value("music").toString()));
+              map.insert("muted", collections.value("muted").toBool());
             }
             list.append(map);
         }

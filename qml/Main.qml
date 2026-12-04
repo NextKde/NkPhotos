@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
+import QtQuick.Effects
 import QtCore
 import Kos.Ui
 
@@ -10,6 +11,8 @@ KosAppWindow {
     id: root
     objectName: "photosWindow"
     visible: true
+    color: "transparent"
+    background: Item {}
     width: preferences.windowWidth; height: preferences.windowHeight
     minimumWidth: 740; minimumHeight: 480
     title: viewing && currentPhoto.name ? currentPhoto.name + " — NkPhotos" : "NkPhotos"
@@ -27,19 +30,38 @@ KosAppWindow {
     property bool memoryPlaying: false
     readonly property var currentPhoto: memoryPlaying ? playbackItems[playbackIndex] || ({}) : photoLibrary.selected
     readonly property string viewKey: browserPage + ":" + photoLibrary.mode + ":" + photoLibrary.collectionId + ":" + photoLibrary.folder.toString()
-    // Shared "liquid glass" surface used by the floating toolbar and sidebar.
-    // Both sit on top of the window background, so they need to lift off it
-    // rather than disappear into it — hence the lightened fill plus a hairline
-    // rim instead of a hard border.
+    component HeaderAction: PhotoAction {
+        materialForm: false
+        flat: false
+        backdrop: toolbarBackdrop
+        liquidIntensity: "medium"
+    }
+    component GroupAction: HeaderAction {
+        materialForm: true
+        flat: true
+        surfaceColor: "transparent"
+        cornerRadius: height / 2
+        // Transparent children share the host glass and its toolbar ink.
+        iconColor: !enabled ? AppTheme.disabledText : AppTheme.dark ? "#D6D6DA" : "#55555A"
+    }
     readonly property int sidebarWidth: width < 850 ? 174 : 194
-    readonly property int headerHeight: LiquidStyle.toolbarButtonHeight + 20
+    readonly property int toolbarHeight: LiquidStyle.toolbarButtonHeight + 20
+    readonly property real toolbarWidth: width - (sidebarShown ? sidebarWidth : 0)
+    readonly property bool dateNavigationShown: libraryShown && photoLibrary.mode !== "trash" && photoLibrary.mode !== "memory"
+    readonly property bool compactToolbar: dateNavigationShown && toolbarWidth < (sidebarShown ? 800 : 900)
+    readonly property int headerHeight: toolbarHeight + (compactToolbar ? 40 : 0)
     readonly property bool sidebarShown: preferences.sidebar && !viewing
+    readonly property bool libraryShown: !viewing && browserPage === "library"
+    readonly property bool translucentSidebar: !AppTheme.reduceTransparency && AppTheme.materialMode !== "solid" && GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property bool hasNotice: !!photoLibrary.message || !!editorBridge.message || !!shareBridge.message || photoLibrary.busy
+    readonly property int contentInset: libraryShown && !hasNotice ? headerHeight : 0
+    readonly property bool inputMethodComposing: activeFocusItem && activeFocusItem.inputMethodComposing === true
     readonly property bool popupOpen: infoPopup.visible || addMenu.visible || viewMenu.visible || moreMenu.visible || appearanceMenu.visible || folderMenu.visible || collectionMenu.visible || actionMenu.visible || dialogs.anyOpen || memoryEditor.visible || memoryEditor.pickerOpen
     readonly property string collectionTitle: browserPage === "albums" ? qsTr("Albums") : browserPage === "memories" ? qsTr("Memories")
         : photoLibrary.mode === "favorites" ? qsTr("Favorites") : photoLibrary.mode === "recent" ? qsTr("Recent imports")
         : photoLibrary.mode === "hidden" ? qsTr("Hidden") : photoLibrary.mode === "trash" ? qsTr("Recently deleted")
         : photoLibrary.mode === "session" ? qsTr("Opened files") : photoLibrary.mode === "folder" ? folderTitle()
-        : photoLibrary.mode === "album" || photoLibrary.mode === "memory" ? currentCollection().name || qsTr("Collection")
+        : photoLibrary.mode === "album" || photoLibrary.mode === "memory" ? currentCollection().label || currentCollection().name || qsTr("Collection")
         : photoLibrary.mediaFilter === "video" ? qsTr("Videos") : qsTr("All photos")
     function folderTitle() {
         for (const folder of photoLibrary.folders) if (folder.url.toString() === photoLibrary.folder.toString()) return folder.name || folder.path
@@ -50,8 +72,8 @@ KosAppWindow {
         for (const collection of list) if (collection.id === photoLibrary.collectionId) return collection
         return ({})
     }
-    function rememberScroll() { const positions = Object.assign({}, scrollPositions); positions[viewKey] = gallery.grid.contentY; scrollPositions = positions }
-    function restoreScroll() { Qt.callLater(function() { gallery.grid.contentY = Math.max(0, Math.min(scrollPositions[viewKey] || 0, Math.max(0,gallery.grid.contentHeight-gallery.grid.height))) }) }
+    function rememberScroll() { const positions = Object.assign({}, scrollPositions); positions[viewKey] = gallery.scrollOffset; scrollPositions = positions }
+    function restoreScroll() { Qt.callLater(function() { gallery.restoreScrollOffset(scrollPositions[viewKey] || 0) }) }
     function leaveViewer() { infoVisible = false; viewer.stopSlideshow(); memoryPlaying = false; viewing = false }
     function showCollection(mode, folder) {
         rememberScroll(); leaveViewer(); browserPage = "library"; selectionMode = false
@@ -64,7 +86,7 @@ KosAppWindow {
     function showMemory(id) { rememberScroll(); leaveViewer(); browserPage = "library"; photoLibrary.showMemory(id); photoLibrary.dateView = "all"; photoLibrary.dateFilter = ""; photoLibrary.mediaFilter = "all"; restoreScroll() }
     function openSelected() {
         if (photoLibrary.selectedIndex < 0) return
-        if (!viewing) { savedGridY = gallery.grid.contentY; savedPhoto = photoLibrary.selected.mediaId || photoLibrary.selected.id || "" }
+        if (!viewing) { savedGridY = gallery.scrollOffset; savedPhoto = photoLibrary.selected.mediaId || photoLibrary.selected.id || "" }
         memoryPlaying = false; viewing = true; viewer.forceActiveFocus()
     }
     function returnToGallery() {
@@ -72,9 +94,9 @@ KosAppWindow {
         leaveViewer()
         Qt.callLater(function() {
             if (wasViewing && !wasMemory) {
-                gallery.grid.contentY = Math.max(0, Math.min(savedGridY, Math.max(0,gallery.grid.contentHeight-gallery.grid.height)))
+                gallery.restoreScrollOffset(savedGridY)
                 const id = photoLibrary.selected.mediaId || photoLibrary.selected.id || ""
-                if (photoLibrary.selectedIndex >= 0 && id !== savedPhoto) gallery.grid.positionViewAtIndex(photoLibrary.selectedIndex, GridView.Contain)
+                if (photoLibrary.selectedIndex >= 0 && id !== savedPhoto) gallery.revealSelection()
             }
             gallery.grid.forceActiveFocus()
         })
@@ -82,7 +104,7 @@ KosAppWindow {
     function startMemory(memory) {
         const items = Array.from(photoLibrary.memoryItems(memory.id))
         if (!items.length) return
-        savedGridY = gallery.grid.contentY; savedPhoto = photoLibrary.selected.mediaId || photoLibrary.selected.id || ""
+        savedGridY = gallery.scrollOffset; savedPhoto = photoLibrary.selected.mediaId || photoLibrary.selected.id || ""
         playbackItems = items; playbackMemory = Object.assign({},memory); playbackIndex = 0
         memoryPlaying = true; viewing = true; infoVisible = false
         viewer.slideshowEnabled = true; viewer.intervalSeconds = memory.seconds || 5; viewer.musicUrl = memory.music || ""; viewer.musicMuted = !!memory.muted
@@ -151,7 +173,7 @@ KosAppWindow {
     Shortcut { sequence: "Ctrl+B"; enabled: !root.viewing && !root.popupOpen; onActivated: preferences.sidebar = !preferences.sidebar }
     Shortcut { sequence: "F5"; enabled: !root.popupOpen; onActivated: photoLibrary.refresh() }
     Shortcut { sequence: "F11"; onActivated: root.visibility === Window.FullScreen ? root.showNormal() : root.showFullScreen() }
-    Shortcut { sequence: "Escape"; enabled: !root.popupOpen; onActivated: { if (root.viewing) root.returnToGallery(); else { photoLibrary.clearSelection(); root.selectionMode = false } } }
+    Shortcut { sequence: "Escape"; enabled: !root.popupOpen && !root.inputMethodComposing && !search.activeFocus; onActivated: { if (root.viewing) root.returnToGallery(); else { photoLibrary.clearSelection(); root.selectionMode = false } } }
     Shortcut { sequence: "Left"; enabled: root.viewing && !root.popupOpen; onActivated: root.navigate(-1) }
     Shortcut { sequence: "Right"; enabled: root.viewing && !root.popupOpen; onActivated: root.navigate(1) }
     Shortcut { sequence: "Ctrl+I"; enabled: !!root.currentPhoto.name && !dialogs.anyOpen; onActivated: root.infoVisible = !root.infoVisible }
@@ -161,112 +183,127 @@ KosAppWindow {
 
     // Window chrome is drawn inside the scene rather than through
     // ApplicationWindow's header. The sidebar surface has to reach the top edge
-    // of the window, which a full-width header band with its own background
-    // cannot do — the same shell contract NkMail and KMusic use.
+    // of the window; the floating header samples those planes independently.
     header: null
     Item {
         id: scene; anchors.fill: parent
-        // Flush planes: one continuous sidebar surface running the full height
-        // of the window, one content surface, a hairline rule between them.
-        // No insets and no rounded cards — the sidebar is part of the window,
-        // not a panel lying on top of it.
-        Rectangle {
-            id: sidebarPlane
-            objectName: "sidebarPlane"
-            anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-            width: root.sidebarShown ? root.sidebarWidth : 0
-            // One step above the content surface so the column reads as a
-            // separate plane; the hairline rule alone is too subtle in dark.
-            color: AppTheme.dark ? "#2A2A2C" : AppTheme.contentSecondaryBackground
-        }
-        Rectangle {
-            objectName: "contentPlane"
-            anchors.left: sidebarPlane.right; anchors.right: parent.right
-            anchors.top: parent.top; anchors.bottom: parent.bottom
-            color: AppTheme.contentBackground
+        // Capture content separately so the header never samples its own glass.
+        Item {
+            id: contentScene
+            anchors.fill: parent
             Rectangle {
-                anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom
-                width: root.sidebarShown ? 1 : 0
-                color: AppTheme.withAlpha(AppTheme.text, .10)
+                objectName: "contentPlane"
+                anchors.fill: parent
+                color: AppTheme.contentBackground
             }
-        }
-        ColumnLayout {
-            anchors.fill: parent; spacing: 0
-            // Leave the top band to the shell header drawn below.
-            anchors.topMargin: root.headerHeight
-            Rectangle {
-                Layout.fillWidth: true; implicitHeight: Math.max(40,notice.implicitHeight+20)
-                visible: !!photoLibrary.message || !!editorBridge.message || !!shareBridge.message
-                color: AppTheme.contentSecondaryBackground
-                RowLayout {
-                    anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 12
-                    Label { id: notice; Layout.fillWidth: true; text: editorBridge.message || shareBridge.message || photoLibrary.message; color: AppTheme.text; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 12 }
-                    PhotoAction { label: qsTr("Dismiss"); iconName: "xmark"; onClicked: { photoLibrary.dismissMessage(); editorBridge.dismiss(); shareBridge.dismiss() } }
-                }
-            }
-            Rectangle {
-                Layout.fillWidth: true; implicitHeight: 42; visible: photoLibrary.busy; color: AppTheme.contentSecondaryBackground
-                RowLayout {
-                    anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 12; spacing: 12
-                    Label { Layout.fillWidth: true; text: photoLibrary.operationText; color: AppTheme.text; font.pixelSize: 12; elide: Text.ElideRight }
-                    ProgressBar { Layout.preferredWidth: 140; value: photoLibrary.progress; indeterminate: photoLibrary.progress < 0 }
-                    LiquidActionButton { text: qsTr("Cancel"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.cancelOperation() }
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
-                Item {
-                    id: sidebarSlot
-                    Layout.preferredWidth: root.sidebarWidth; Layout.fillHeight: true
-                    visible: root.sidebarShown
-                    LibrarySidebar {
-                        id: sidebarPanel
-                        anchors.fill: parent
-                        objectName: "librarySidebar"
-                        browserPage: root.browserPage
-                        onNavigate: (mode, folder) => root.showCollection(mode,folder)
-                        onBrowse: page => root.browse(page)
-                        onAddFolder: dialogs.addFolder()
-                        onFolderActions: (folder,anchor) => { folderMenu.folder = Object.assign({},folder); folderMenu.anchorItem = anchor; folderMenu.openAtAnchor() }
+            ColumnLayout {
+                anchors.fill: parent; spacing: 0
+                anchors.leftMargin: root.sidebarShown ? root.sidebarWidth : 0
+                anchors.topMargin: root.headerHeight - root.contentInset
+                Rectangle {
+                    Layout.fillWidth: true; implicitHeight: Math.max(40,notice.implicitHeight+20)
+                    visible: !!photoLibrary.message || !!editorBridge.message || !!shareBridge.message
+                    color: AppTheme.contentSecondaryBackground
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 12
+                        Label { id: notice; Layout.fillWidth: true; text: editorBridge.message || shareBridge.message || photoLibrary.message; color: AppTheme.text; wrapMode: Text.Wrap; textFormat: Text.PlainText; font.pixelSize: 12 }
+                        PhotoAction { label: qsTr("Dismiss"); iconName: "xmark"; onClicked: { photoLibrary.dismissMessage(); editorBridge.dismiss(); shareBridge.dismiss() } }
                     }
                 }
-                GalleryView {
-                    id: gallery; objectName: "galleryView"; Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.viewing && root.browserPage === "library"
-                    // Content breathes away from the sidebar rule and the window edge.
-                    Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 8; Layout.bottomMargin: 8
-                    tileSize: preferences.tileSize; showNames: preferences.showNames; cropThumbnails: preferences.cropThumbnails
-                    onOpenSelected: root.openSelected()
-                    onAddFolder: dialogs.addFolder()
-                    onOpenFiles: dialogs.openFiles()
-                    onImportFiles: dialogs.importFiles()
-                    onActionsRequested: anchor => root.showActions(anchor)
-                    onCreateDateMemory: (key,label) => dialogs.createDateMemory(key,label)
-                    onCollectionActions: anchor => root.showCollectionActions(root.currentCollection(),anchor,photoLibrary.mode === "memory")
-                    onPlayMemory: root.startMemory(root.currentCollection())
+                Rectangle {
+                    Layout.fillWidth: true; implicitHeight: 42; visible: photoLibrary.busy; color: AppTheme.contentSecondaryBackground
+                    RowLayout {
+                        anchors.fill: parent; anchors.leftMargin: 20; anchors.rightMargin: 12; spacing: 12
+                        Label { Layout.fillWidth: true; text: photoLibrary.operationText; color: AppTheme.text; font.pixelSize: 12; elide: Text.ElideRight }
+                        ProgressBar { Layout.preferredWidth: 140; value: photoLibrary.progress; indeterminate: photoLibrary.progress < 0 }
+                        LiquidActionButton { text: qsTr("Cancel"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.cancelOperation() }
+                    }
                 }
-                CollectionBrowser {
-                    objectName: "collectionBrowser"; Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.viewing && root.browserPage !== "library"
-                    Layout.leftMargin: 16; Layout.rightMargin: 16; Layout.topMargin: 8; Layout.bottomMargin: 8
-                    memories: root.browserPage === "memories"
-                    onOpenCollection: collection => memories ? root.showMemory(collection.id) : root.showAlbum(collection.id)
-                    onCollectionActions: (collection,anchor) => root.showCollectionActions(collection,anchor,memories)
-                    onCreateCollection: memories ? dialogs.createMemory([]) : dialogs.createAlbum([])
-                    onPlayMemory: memory => root.startMemory(memory)
-                }
-                PhotoViewer {
-                    id: viewer; objectName: "photoViewer"; Layout.fillWidth: true; Layout.fillHeight: true; visible: root.viewing
-                    photo: root.currentPhoto; position: root.memoryPlaying ? root.playbackIndex : photoLibrary.selectedIndex; total: root.memoryPlaying ? root.playbackItems.length : photoLibrary.count
-                    slideshowEnabled: root.memoryPlaying; intervalSeconds: root.playbackMemory.seconds || 5; musicUrl: root.playbackMemory.music || ""; musicMuted: !!root.playbackMemory.muted
-                    onPrevious: root.navigate(-1)
-                    onNext: root.navigate(1)
-                    onAdvance: { if (root.playbackIndex + 1 < root.playbackItems.length) root.playbackIndex++; else if (loop) root.playbackIndex = 0 }
-                    onFinished: root.returnToGallery()
+                RowLayout {
+                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: 0
+                    GalleryView {
+                        id: gallery; objectName: "galleryView"; Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.viewing && root.browserPage === "library"
+                        topInset: root.contentInset
+                        tileSize: preferences.tileSize; showNames: preferences.showNames; cropThumbnails: preferences.cropThumbnails
+                        onOpenSelected: root.openSelected()
+                        onAddFolder: dialogs.addFolder()
+                        onOpenFiles: dialogs.openFiles()
+                        onImportFiles: dialogs.importFiles()
+                        onActionsRequested: anchor => root.showActions(anchor)
+                        onCreateDateMemory: (key,label) => dialogs.createDateMemory(key,label)
+                        onCollectionActions: anchor => root.showCollectionActions(root.currentCollection(),anchor,photoLibrary.mode === "memory")
+                        onPlayMemory: root.startMemory(root.currentCollection())
+                    }
+                    CollectionBrowser {
+                        objectName: "collectionBrowser"; Layout.fillWidth: true; Layout.fillHeight: true; visible: !root.viewing && root.browserPage !== "library"
+                        Layout.margins: 0
+                        memories: root.browserPage === "memories"
+                        onOpenCollection: collection => memories ? root.showMemory(collection.id) : root.showAlbum(collection.id)
+                        onCollectionActions: (collection,anchor) => root.showCollectionActions(collection,anchor,memories)
+                        onCreateCollection: memories ? dialogs.createMemory([]) : dialogs.createAlbum([])
+                        onPlayMemory: memory => root.startMemory(memory)
+                    }
+                    PhotoViewer {
+                        id: viewer; objectName: "photoViewer"; Layout.fillWidth: true; Layout.fillHeight: true; visible: root.viewing
+                        photo: root.currentPhoto; position: root.memoryPlaying ? root.playbackIndex : photoLibrary.selectedIndex; total: root.memoryPlaying ? root.playbackItems.length : photoLibrary.count
+                        slideshowEnabled: root.memoryPlaying; intervalSeconds: root.playbackMemory.seconds || 5; musicUrl: root.playbackMemory.music || ""; musicMuted: !!root.playbackMemory.muted
+                        onPrevious: root.navigate(-1)
+                        onNext: root.navigate(1)
+                        onAdvance: { if (root.playbackIndex + 1 < root.playbackItems.length) root.playbackIndex++; else if (loop) root.playbackIndex = 0 }
+                        onFinished: root.returnToGallery()
+                    }
                 }
             }
         }
-        // Shell header: floats above both planes, but has no surface of its own.
-        // Its left segment sits inside the sidebar column, so the collection
-        // title belongs to the sidebar the way NkMail's "Mail" does.
+        LiquidBackdrop {
+            id: headerBackdrop
+            sourceItem: contentScene
+            registerAsDefault: false
+            blur: .6
+        }
+        // Extend the real content edge beneath the sidebar; neither navigation
+        // nor its background is in the capture, so there is no feedback loop.
+        Item {
+            id: sidebarSurface
+            objectName: "sidebarSurface"
+            width: root.sidebarWidth; height: parent.height
+            visible: root.sidebarShown; clip: true
+            ShaderEffectSource {
+                id: sidebarSource
+                sourceItem: root.translucentSidebar ? contentScene : null
+                sourceRect: Qt.rect(root.sidebarWidth, 0, Math.min(160, root.toolbarWidth), contentScene.height)
+                textureSize: Qt.size(160, Math.min(1024, contentScene.height))
+                live: root.sidebarShown && root.translucentSidebar
+                recursive: false; visible: false
+            }
+            MultiEffect {
+                anchors.fill: parent
+                source: sidebarSource
+                visible: root.translucentSidebar
+                blurEnabled: true; blur: .35; blurMax: 64
+                autoPaddingEnabled: false
+            }
+            Rectangle {
+                objectName: "sidebarPlane"
+                anchors.fill: parent; color: AppTheme.sidebar
+                opacity: root.translucentSidebar ? .95 : 1
+            }
+            Rectangle {
+                anchors.right: parent.right; width: 1; height: parent.height
+                color: AppTheme.withAlpha(AppTheme.text, .08)
+            }
+            LibrarySidebar {
+                id: sidebarPanel
+                objectName: "librarySidebar"
+                anchors.fill: parent; anchors.topMargin: root.toolbarHeight
+                browserPage: root.browserPage
+                compactHeight: root.height < 560
+                onNavigate: (mode, folder) => root.showCollection(mode,folder)
+                onBrowse: page => root.browse(page)
+                onAddFolder: dialogs.addFolder()
+                onFolderActions: (folder,anchor) => { folderMenu.folder = Object.assign({},folder); folderMenu.anchorItem = anchor; folderMenu.openAtAnchor() }
+            }
+        }
         Item {
             id: shellHeader
             objectName: "shellHeader"
@@ -274,6 +311,46 @@ KosAppWindow {
             height: root.headerHeight
             z: 5
 
+            // Fade only the chrome's material, keeping controls and their hit areas opaque.
+            Item {
+                id: headerMaterial
+                objectName: "headerMaterial"
+                anchors.left: sidebarHeader.right; anchors.right: parent.right
+                anchors.top: parent.top
+                height: root.headerHeight + (root.contentInset > 0 ? 24 : 0)
+                layer.enabled: root.translucentSidebar && root.contentInset > 0
+                layer.effect: MultiEffect {
+                    maskEnabled: true; maskSource: headerFade
+                    maskThresholdMin: .5; maskSpreadAtMin: 1
+                }
+                Rectangle {
+                    id: headerFade
+                    anchors.fill: parent; visible: false; layer.enabled: true
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "white" }
+                        GradientStop { position: .4; color: "#f2ffffff" }
+                        GradientStop { position: .72; color: "#b8ffffff" }
+                        GradientStop { position: 1; color: "#00ffffff" }
+                    }
+                }
+                LiquidPanelSurface {
+                    anchors.fill: parent
+                    backdrop: headerBackdrop
+                    cornerRadius: 0; shadowEnabled: false
+                    tintColor: AppTheme.dark ? "#18181b" : "#ffffff"
+                    tintStrength: AppTheme.dark ? .58 : .64
+                    materialOpacity: 1
+                    refractionStrength: 0; highlightStrength: 0
+                    reduceTransparency: !root.translucentSidebar
+                    fallbackColor: AppTheme.contentBackground
+                }
+            }
+
+            LiquidBackdrop {
+                id: toolbarBackdrop
+                sourceItem: headerMaterial
+                registerAsDefault: false
+            }
             // Drag surface first so every control declared later wins the click.
             MouseArea {
                 anchors.fill: parent; property point origin
@@ -286,35 +363,40 @@ KosAppWindow {
                 id: sidebarHeader
                 objectName: "sidebarHeader"
                 width: root.sidebarShown ? root.sidebarWidth : 0
-                height: parent.height
+                height: root.toolbarHeight
                 visible: width > 0
                 Label {
-                    anchors.left: parent.left; anchors.leftMargin: 16
+                    objectName: "photosTitle"
+                    anchors.left: parent.left; anchors.leftMargin: 14
                     anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(0, parent.width - 16 - 8 - collapseButton.width - 8)
-                    elide: Text.ElideMiddle; textFormat: Text.PlainText
-                    text: root.collectionTitle
-                    color: AppTheme.text; font.pixelSize: 14; font.weight: Font.DemiBold
+                    width: Math.max(0, parent.width - 14 - 8 - collapseButton.width - 12)
+                    height: 28; verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight; textFormat: Text.PlainText
+                    text: qsTr("Photos")
+                    color: AppTheme.text; font.pixelSize: 22; font.weight: Font.Bold
                 }
-                PhotoAction {
+                HeaderAction {
                     id: collapseButton
                     objectName: "sidebarToggleButton"
-                    anchors.right: parent.right; anchors.rightMargin: 6
+                    anchors.right: parent.right; anchors.rightMargin: 12
                     anchors.verticalCenter: parent.verticalCenter
+                    backdrop: headerBackdrop
                     label: qsTr("Hide sidebar"); iconName: "sidebar_left"
                     onClicked: preferences.sidebar = false
                 }
             }
 
             RowLayout {
+                id: headerRow
+                objectName: "headerRow"
                 anchors.left: sidebarHeader.right; anchors.right: parent.right
-                anchors.top: parent.top; anchors.bottom: parent.bottom
+                anchors.top: parent.top; height: root.toolbarHeight
                 anchors.leftMargin: root.sidebarShown ? 12 : 8
                 anchors.rightMargin: 12
                 spacing: 10
                 // With the sidebar hidden (viewer, or collapsed by hand) the
                 // navigation control and the title move back into this row.
-                PhotoAction {
+                HeaderAction {
                     objectName: "navigationButton"
                     visible: !root.sidebarShown
                     label: root.viewing ? qsTr("Back to photos") : qsTr("Show sidebar")
@@ -324,30 +406,89 @@ KosAppWindow {
                 ColumnLayout {
                     visible: !root.sidebarShown
                     Layout.fillWidth: true; Layout.minimumWidth: 60; spacing: 2
-                    Label { Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText; text: root.viewing ? (root.memoryPlaying ? root.playbackMemory.name : root.currentPhoto.title || root.currentPhoto.name || qsTr("Item unavailable")) : root.collectionTitle; color: AppTheme.text; font.pixelSize: 14; font.weight: Font.DemiBold }
-                    Label { visible: root.viewing; text: qsTr("%1 of %2").arg(root.memoryPlaying ? root.playbackIndex+1 : photoLibrary.selectedIndex+1).arg(root.memoryPlaying ? root.playbackItems.length : photoLibrary.count); color: AppTheme.mutedText; font.pixelSize: 11 }
+                    Label {
+                        Layout.fillWidth: true; elide: Text.ElideMiddle; textFormat: Text.PlainText
+                        text: root.viewing ? (root.memoryPlaying ? root.playbackMemory.label || root.playbackMemory.name : root.currentPhoto.title || root.currentPhoto.name || qsTr("Item unavailable")) : qsTr("Photos")
+                        color: AppTheme.text; font.pixelSize: root.viewing ? 14 : 22; font.weight: root.viewing ? Font.DemiBold : Font.Bold
+                    }
+                    Label { visible: root.viewing; text: qsTr("%1 of %2").arg(Number(root.memoryPlaying ? root.playbackIndex+1 : photoLibrary.selectedIndex+1).toLocaleString(Qt.locale(), "f", 0)).arg(Number(root.memoryPlaying ? root.playbackItems.length : photoLibrary.count).toLocaleString(Qt.locale(), "f", 0)); color: AppTheme.mutedText; font.pixelSize: 11 }
                 }
-                Item { Layout.fillWidth: true; visible: root.sidebarShown }
+                Label {
+                    objectName: "collectionHeading"
+                    visible: root.sidebarShown && (!root.dateNavigationShown || root.compactToolbar || root.toolbarWidth >= 920)
+                    Layout.fillWidth: true; Layout.minimumWidth: 0
+                    text: root.collectionTitle; textFormat: Text.PlainText
+                    elide: Text.ElideRight; color: AppTheme.text
+                    font.pixelSize: 13; font.weight: Font.DemiBold
+                }
+                LiquidActionButtonGroup {
+                    objectName: "thumbnailZoomGroup"
+                    visible: root.dateNavigationShown && !root.compactToolbar
+                    materialForm: false; backdrop: toolbarBackdrop
+                    icons: ["minus", "plus"]
+                    labels: [qsTr("Smaller thumbnails"), qsTr("Larger thumbnails")]
+                    enabledActions: [preferences.tileSize > 130, preferences.tileSize < 250]
+                    onTriggered: index => preferences.tileSize = Math.max(130, Math.min(250, preferences.tileSize + (index === 0 ? -40 : 40)))
+                }
+                Item {
+                    id: dateSlot
+                    visible: root.dateNavigationShown && !root.compactToolbar
+                    Layout.preferredWidth: 240; Layout.preferredHeight: LiquidStyle.toolbarButtonHeight
+                }
+                Item { Layout.fillWidth: true; visible: root.dateNavigationShown && !root.compactToolbar && root.toolbarWidth < 920 }
                 LiquidTextField {
                     id: search; objectName: "filenameSearch"; visible: !root.viewing && root.browserPage === "library"
-                    Layout.preferredWidth: root.width < 850 ? 142 : 200
-                    materialForm: true; placeholderText: qsTr("Search photos"); text: photoLibrary.search; onTextEdited: photoLibrary.search = text
+                    Layout.minimumWidth: 120; Layout.preferredWidth: root.compactToolbar ? 144 : 160
+                    Layout.maximumWidth: 200; Layout.fillWidth: !root.compactToolbar
+                    materialForm: false; liquidFinish: true; backdrop: toolbarBackdrop; placeholderText: qsTr("Search photos"); text: photoLibrary.search; onTextEdited: photoLibrary.search = text
                     Accessible.name: qsTr("Search names, descriptions, keywords and dates")
-                    onAccepted: { if (photoLibrary.selectedIndex < 0) photoLibrary.select(0); root.openSelected() }
-                    Keys.onEscapePressed: { photoLibrary.search = ""; gallery.grid.forceActiveFocus() }
+                    onAccepted: if (!inputMethodComposing) { if (photoLibrary.selectedIndex < 0) photoLibrary.select(0); root.openSelected() }
+                    Keys.onEscapePressed: event => {
+                        if (inputMethodComposing) { event.accepted = false; return }
+                        photoLibrary.search = ""; gallery.grid.forceActiveFocus()
+                    }
                 }
-                RowLayout {
-                    spacing: 4
-                    PhotoAction { id: addButton; objectName: "addButton"; visible: !root.viewing; label: qsTr("Add photos"); iconName: "plus"; onClicked: addMenu.openAtAnchor() }
-                    PhotoAction { id: viewButton; objectName: "viewOptionsButton"; visible: !root.viewing && root.browserPage === "library"; label: qsTr("View options"); iconName: "slider_horizontal_3"; onClicked: viewMenu.openAtAnchor() }
-                    PhotoAction { objectName: "favoriteButton"; visible: root.viewing; label: root.currentPhoto.favorite ? qsTr("Unfavorite") : qsTr("Favorite"); iconName: "heart"; iconFilled: !!root.currentPhoto.favorite; enabled: !!root.currentPhoto.name && !root.currentPhoto.trashed && !root.currentPhoto.temporary; onClicked: root.toggleCurrentFavorite() }
-                    PhotoAction { id: infoButton; objectName: "infoButton"; visible: root.viewing; label: qsTr("Information"); iconName: "info_circle"; iconFilled: root.infoVisible; onClicked: root.infoVisible = !root.infoVisible }
-                    LiquidActionButton { objectName: "editButton"; visible: root.viewing && root.currentPhoto.mediaType === "photo"; enabled: root.currentPhoto.available && !root.currentPhoto.trashed && !editorBridge.busy; toolbarAction: true; materialForm: true; text: editorBridge.busy ? qsTr("Preparing…") : qsTr("Edit…"); Accessible.name: qsTr("Edit a copy in NkShot"); onClicked: dialogs.editItem(root.currentPhoto) }
-                    PhotoAction { id: itemActionsButton; objectName: "itemActionsButton"; visible: root.viewing; label: qsTr("Photo actions"); iconName: "square_arrow_up"; onClicked: root.showActions(itemActionsButton) }
-                    PhotoAction { id: moreButton; objectName: "moreButton"; label: qsTr("More actions"); iconName: "ellipsis"; onClicked: moreMenu.openAtAnchor() }
+                Item {
+                    objectName: "headerActionGroup"
+                    Layout.preferredWidth: headerActions.implicitWidth
+                    Layout.preferredHeight: LiquidStyle.toolbarButtonHeight
+                    LiquidActionButton {
+                        anchors.fill: parent
+                        enabled: false; Accessible.ignored: true
+                        materialForm: false; backdrop: toolbarBackdrop; liquidIntensity: "medium"
+                    }
+                    RowLayout {
+                        id: headerActions
+                        anchors.fill: parent; spacing: 0
+                        GroupAction { id: addButton; objectName: "addButton"; visible: !root.viewing; label: qsTr("Add photos"); iconName: "plus"; onClicked: addMenu.openAtAnchor() }
+                        GroupAction { id: viewButton; objectName: "viewOptionsButton"; visible: !root.viewing && root.browserPage === "library"; label: qsTr("View options"); iconName: "slider_horizontal_3"; onClicked: viewMenu.openAtAnchor() }
+                        GroupAction { objectName: "favoriteButton"; visible: root.viewing; label: root.currentPhoto.favorite ? qsTr("Unfavorite") : qsTr("Favorite"); iconName: "heart"; iconFilled: !!root.currentPhoto.favorite; enabled: !!root.currentPhoto.name && !root.currentPhoto.trashed && !root.currentPhoto.temporary; onClicked: root.toggleCurrentFavorite() }
+                        GroupAction { id: infoButton; objectName: "infoButton"; visible: root.viewing; label: qsTr("Information"); iconName: "info_circle"; iconFilled: root.infoVisible; onClicked: root.infoVisible = !root.infoVisible }
+                        LiquidActionButton { objectName: "editButton"; visible: root.viewing && root.currentPhoto.mediaType === "photo"; enabled: !!root.currentPhoto.available && !root.currentPhoto.trashed && !editorBridge.busy; toolbarAction: true; materialForm: true; flat: true; surfaceColor: "transparent"; text: editorBridge.busy ? qsTr("Preparing…") : qsTr("Edit…"); Accessible.name: qsTr("Edit a copy in NkShot"); onClicked: dialogs.editItem(root.currentPhoto) }
+                        GroupAction { id: itemActionsButton; objectName: "itemActionsButton"; visible: root.viewing; label: qsTr("Photo actions"); iconName: "square_arrow_up"; onClicked: root.showActions(itemActionsButton) }
+                        GroupAction { id: moreButton; objectName: "moreButton"; label: qsTr("More actions"); iconName: "ellipsis"; onClicked: moreMenu.openAtAnchor() }
+                    }
                 }
                 Rectangle { width: 1; height: 18; color: AppTheme.withAlpha(AppTheme.text,.10) }
-                KosWindowControls { targetWindow: root; actions: root.windowActions; maximizeMode: true; circleSize: 14; buttonWidth: 22; buttonHeight: 22; spacing: 6 }
+                PhotosWindowControls { objectName: "photosWindowControls"; targetWindow: root; actions: root.windowActions; maximizeMode: true; circleSize: 14; buttonWidth: 22; buttonHeight: 22; spacing: 6 }
+            }
+            Item {
+                id: compactDateSlot
+                anchors.left: sidebarHeader.right; anchors.right: parent.right
+                anchors.top: parent.top; anchors.topMargin: root.toolbarHeight
+                height: 40; visible: root.compactToolbar
+            }
+            LiquidSegmentedControl {
+                id: dateSelector
+                objectName: "dateViewSelector"
+                parent: root.compactToolbar ? compactDateSlot : dateSlot
+                anchors.centerIn: parent
+                width: 240; height: LiquidStyle.toolbarButtonHeight
+                visible: root.dateNavigationShown
+                materialForm: false; backdrop: toolbarBackdrop; liquidIntensity: "medium"
+                labels: [qsTranslate("GalleryView", "Years"), qsTranslate("GalleryView", "Months"), qsTranslate("GalleryView", "Days"), qsTranslate("GalleryView", "All")]
+                currentIndex: ["years", "months", "days", "all"].indexOf(photoLibrary.dateView)
+                onSelectionRequested: index => photoLibrary.dateView = ["years", "months", "days", "all"][index]
             }
         }
         DropArea { anchors.fill: parent; onDropped: drop => { if (drop.hasUrls) { photoLibrary.openFiles(drop.urls); drop.acceptProposedAction() } } }
@@ -358,7 +499,7 @@ KosAppWindow {
         id: infoPopup; objectName: "infoPopup"; anchorItem: root.viewing ? infoButton : moreButton; sourceItem: scene; photo: root.currentPhoto
         onClosed: { root.infoVisible = false; if (root.viewing) viewer.forceActiveFocus() }
     }
-    LibraryActionMenu { id: actionMenu; objectName: "selectionMenu"; sourceItem: scene; dialogs: dialogs; height: Math.min(implicitHeight, root.contentItem.height - 16); onShowInformation: mediaId => root.showInformation(mediaId); onEditPhoto: photo => dialogs.editItem(photo) }
+    LibraryActionMenu { id: actionMenu; objectName: "selectionMenu"; sourceItem: scene; dialogs: dialogs; targetWindow: root; height: Math.min(implicitHeight, root.contentItem.height - 16); onShowInformation: mediaId => root.showInformation(mediaId); onEditPhoto: photo => dialogs.editItem(photo) }
     LiquidPopover {
         id: addMenu; objectName: "addMenu"; anchorItem: addButton; sourceItem: scene
         LiquidPopoverItem { text: qsTr("Import copies…"); iconName: "square_arrow_down"; enabled: !photoLibrary.busy; onTriggered: dialogs.importFiles() }
@@ -392,6 +533,8 @@ KosAppWindow {
         LiquidPopoverItem { text: qsTr("Operation results…"); enabled: photoLibrary.operationResults.length > 0; onTriggered: dialogs.showResults() }
         LiquidPopoverItem { text: qsTr("Refresh"); iconName: "arrow_clockwise"; onTriggered: photoLibrary.refresh() }
         LiquidPopoverItem { text: root.visibility === Window.FullScreen ? qsTr("Leave fullscreen") : qsTr("Fullscreen"); onTriggered: root.visibility === Window.FullScreen ? root.showNormal() : root.showFullScreen() }
+        LiquidPopoverItem { text: qsTr("Startup folder…"); iconName: "folder"; onTriggered: Qt.callLater(function() { dialogs.startupSettings() }) }
+        LiquidPopoverItem { text: qsTr("Language…"); onTriggered: Qt.callLater(function() { dialogs.languagePreferences() }) }
         LiquidPopoverItem { text: qsTr("Appearance…"); iconName: "circle_lefthalf_fill"; onTriggered: Qt.callLater(function() { appearanceMenu.openAtAnchor() }) }
     }
     LiquidPopover {
