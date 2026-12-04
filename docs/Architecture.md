@@ -39,12 +39,14 @@ journal records and unique destinations. Recovery does not adopt arbitrary files
 that happen to occupy an operation destination. Permanent deletion is restricted
 to verified managed files; external originals are never deleted. References keep
 tombstones after permanent removal so refresh cannot resurrect them. Explicit
-source re-addition can reintroduce references. Expiry runs while the app is open,
-not from a background service.
+source re-addition can reintroduce references. Recovery/expiry processes at most
+100 operations/items at startup; there is no periodic cleanup or background service.
+The application's recovery area is separate from the freedesktop system Trash.
 
 添加文件夹仅记录位置；打开文件仅临时查看；导入明确创建副本。数据库、托管原件、恢复区
 都随 profile 隔离。永久删除只处理有归属记录的托管文件；引用保留排除记录，刷新不复活。
-文件事务保留中断日志，过期清理不安装后台服务。
+文件事务保留中断日志；启动时有界处理最多 100 条恢复/到期记录，不做定时清理。
+应用恢复区与系统回收站分开。
 
 ## Media and resource bounds / 媒体与资源边界
 
@@ -74,11 +76,47 @@ continuation through arbitrarily large libraries.
 portal where required, then invokes NkShot's supported entry point. A dispatch is
 not an editor-save event; the saved copy remains accessible if handoff fails.
 `ShareBridge` requests the desktop's OpenFile chooser with a read-only descriptor,
-explicit application selection and asynchronous response/error handling. It does
-not implement automatic sending or cloud sharing.
+explicit application selection and asynchronous response/error handling. It subscribes
+to the request before dispatch to handle an early portal response. KF6WindowSystem
+(6.0+) is the additional dependency: `KWaylandExtras` exports the parent Wayland
+window using the supported KDE API; X11 uses its window ID. Export and method calls
+are bounded, and the parent handle is released on completion, cancellation or teardown.
+The compatibility API also works with KF6 versions before 6.28, where its replacement
+was introduced. This adds a library dependency, not a service or private Qt runtime.
+
+Show in file manager calls freedesktop FileManager1.ShowItems with fully encoded
+literal file URLs. A missing interface falls back to opening the containing directory,
+with a notice that selection was not performed. No file-manager executable is assumed.
+The Flatpak manifest has not gained FileManager1 permission; sandbox deployments may
+use the fallback and still require packaged verification.
 
 编辑先存副本并授权交接；启动成功不等于保存完成。打开方式只交给用户所选应用，
-不自动发送内容。实际 NkShot/portal 联调状态见验证文档。
+不自动发送内容。新增 KF6WindowSystem 用于 Wayland 父窗口导出，X11 使用窗口 ID；
+请求结束即释放导出。文件管理器交接保持字面路径，回退时明确说明没有选中文件。
+未扩大 Flatpak 权限；实际 NkShot/portal 联调状态见验证文档。
+
+## Language and window controls / 语言和窗口按钮
+
+`LanguageSettings` persists system / zh_CN / en, applied on the next launch.
+An explicit `--language` override affects that process only. Simplified Chinese
+loads Qt base/declarative and application catalogs; English has a plural-only
+catalog managed by CMake's PLURALS_TS_FILE. Traditional Chinese is not silently
+mapped to Simplified Chinese. No call changes the default QLocale: dates, numbers
+and file sizes follow the system region, while native desktop dialogs follow the
+desktop language. Date filtering retains ISO keys. Automatic Memories use the
+existing generation marker to format untouched date names; custom names remain literal.
+
+`PhotosWindowControls` wraps canonical KosWindowControls without modifying it.
+It loads the optional Kos.SurfaceShape WindowControlSlot dynamically and publishes
+the actual action rectangles. Client buttons retain layout space and yield drawing
+and input only after `active` confirms compositor ownership. Unavailable/revoked
+protocol support restores the canonical client buttons. This requires neither
+application-specific KWin rules nor background sampling.
+
+语言偏好下次启动生效，临时启动参数不覆盖偏好；系统地区独立控制日期、数字、大小格式。
+自动回忆仅格式化未改名的日期标题，自定义标题原样保留。窗口按钮通过应用层可选适配器
+接入 NextKde 协议，收到接管确认才交出绘制与输入，协议不可用时回退 canonical 控件。
+搜索、集合命名、信息和回忆编辑在输入法预编辑期间保留 Enter/Escape 的输入法处理。
 
 ## Packaging and screenshots / 打包与截图
 
@@ -90,6 +128,16 @@ WebEngine, broad filesystem/network permission or resident host service.
 a separate profile plus a new absolute output path. It navigates the real loaded
 window, waits for visible image loading, captures that application window and exits.
 It supplies an artifact for human review, not a test harness or acceptance claim.
+`grabWindow()` captures Qt content; compositor buttons require a separate bounded
+screen-area capture. On the tested KWin session, Spectacle's active-window capture
+also omitted these effect pixels. Protocol ownership and paint diagnostics were
+checked alongside a ScreenShot2.CaptureArea image restricted to the synthetic
+window's control region.
 
-共用 KDE runtime，仅增加播放音频所需权限。截图开关抓取真实应用窗口，要求独立配置和
-新的绝对输出路径；无自动断言，不代表运行验收通过。
+Desktop protocol tests run under a private bus configured by `tests/session-bus.conf`,
+which has no service directories. Missing-service tests cannot activate the real
+portal or file manager. Tests use temporary profiles and synthetic media throughout.
+
+共用 KDE runtime，仅增加播放音频所需权限。截图开关抓取应用 Qt 内容，要求独立配置和
+新的绝对输出路径；合成器按钮另查协议状态与限定区域屏幕像素。桌面协议测试总线禁用
+真实服务自动启动，全程使用一次性配置与合成素材。

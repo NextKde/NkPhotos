@@ -1,53 +1,124 @@
 # Verification / 验证
 
-## Local-library expansion — not yet validated / 本地图库扩展尚未验证
+## Current local verification / 当前本机验证
 
-The `feat/local-photo-library` work adds a persistent catalog, managed imports,
-albums, date browsing, batch operations, hidden/recovery collections, video and
-Memories playback, export, and a desktop Open With handoff. Source integration and
-Chinese translations have been prepared; this is an **uncompiled development
-checkpoint**, not a release or accepted build.
+2026-11-13: the working tree based on `f88db5e` (committed 2026-12-04 as `872c6eb`) builds on the authorized
+maintainer workstation with Qt 6.12.0, GCC 16.2.1 and KF6WindowSystem 6.31.0.
+This supersedes the earlier uncompiled checkpoint and blocked VM transfer; it is
+not a packaged release or approval of every visual/product detail.
 
-本次只进行了源码阅读、静态整合和依赖查询，没有运行自动化测试、应用或图形验证。
-虚拟机运行时已查到 Qt 6.11.3 SQL/Multimedia、QSQLITE、FFmpeg/ffprobe；这不等于新代码编译通过。
-自动审批拒绝向指定 VM 传输工作树的同步脚本，因此本次编译和新版真实效果图仍受阻。
-现存截图及下面的历史记录仅对应旧版，不能作为本次验收证据。
+当前工作树已完成本机原生构建及合成素材回归；旧的“尚未编译”记录已被本节取代。
+所有测试使用一次性 profile，不扫描个人图库。本轮没有制作、安装或发布 Flatpak，
+下面的 VM 包与截图仍仅代表历史版本。
 
-Manual acceptance after an authorized VM build / 授权 VM 编译后的人工检查：
+### Automated results / 自动回归结果
 
-- Import synthetic files, restart, and confirm metadata/albums/selection behavior;
-  check missing/revoked folder access without losing catalog records.
-- Distinguish removing an album member, removing a folder reference, moving a
-  managed copy to Recently Deleted, restoring it, and permanently removing it.
-  External originals must remain in place; refresh must not resurrect tombstones.
-- Export same-named files, cancel a large copy, and inspect individual results;
-  retry interrupted operations without overwriting an unrelated file.
-- Inspect year/month/day views, search, hidden exclusions and date fallback labels.
-- Review 740×480 and normal windows, English/Chinese, light/dark, popup focus,
-  Ctrl/Shift selection, return scroll and zoom after panning.
-- Play representative supported/unsupported videos; seek, mute, pause and leave
-  the viewer. Play a Memory with local music, reorder/remove items and exit.
-- Use actual desktop pickers, Open With and NkShot copy editing on the real session.
-  Private-bus screenshots do not establish these portal integrations.
+- CTest: **3/3 targets passed**. `photos`: **14 passed / 0 failed**;
+  `photos_ui`: **11 passed / 0 failed**; `photos_desktop`: **8 passed / 0 failed**.
+  Counts include QtTest initialization/cleanup; the UI target contains eight
+  English/Chinese × light/dark × normal/740×480 rows and a protocol adapter case.
+- Core coverage includes language persistence and launch-only overrides, Simplified
+  versus Traditional Chinese matching, English plural forms, unchanged regional
+  locale, ISO date keys, localized file sizes, automatic memory date labels without
+  rewriting custom names, translated operation status and synthetic export.
+  The folder/favorites test now waits for asynchronous work, isolates its SQLite
+  database, and verifies favorite recovery after explicitly re-adding the source.
+- UI checks measure icon/text centers against sidebar backgrounds, toolbar bounds
+  at 740–1440px, initial/scrolling photo placement, and native ownership/fallback
+  without losing control layout. They exercise language preferences, menus, zoom,
+  keyboard navigation, missing files, date/album/memory pages, and preedit Enter/Escape
+  in search, collection naming, memory naming and the information panel. No QML
+  warnings were emitted by the passing runs.
+- Reduced transparency and solid material mode use an opaque sidebar; the complete
+  CTest UI suite also runs with software rendering. These checks establish fallback
+  behavior, not pixel-identical GPU/software effects.
+- Desktop mocks verify literal Unicode/space/percent/hash/newline file names,
+  FileManager1 selection and directory fallback, inaccessible files, read-only portal
+  descriptors, accept/cancel/failure, and responses sent before OpenFile returns.
+  The same suite passed on actual Wayland with nonempty exported parent handles.
+  It does not establish a real chooser selection or a successful receiving app.
 
-Remaining implementation differences from the approved scope / 尚未完成的范围：
+### Native visuals and scaling / 原生视觉与缩放
 
-- Automatic date memories are now implemented for up to 12 recent eligible dates,
-  with at least three photos and at most 200 photos each. They are generated once
-  per date after a successful scan; deletion is respected. This remains unexecuted.
-- Indexing remains nonrecursive and capped at 20,000 files or 10 seconds per refresh;
-  continuation through larger sources is not implemented. Capture metadata is
-  limited to available Qt plugin text and bounded video probing.
-- Recovery/expiry handles at most 100 operations/items at startup; continuous
-  cleanup during a long-running session is not implemented.
+- The actual app was launched through `scripts/dev.sh` with synthetic photos and a
+  disposable profile. KWin reported the control surface declared, active and painted,
+  with a 70×14 logical-pixel union and three 14px circles spaced 28px apart.
+- A ScreenShot2.CaptureArea capture limited to the **80×24 logical-pixel button region**
+  confirmed that the compositor's three controls are visible. It produced a 160×48
+  image on the 2× display. Both Qt `grabWindow()` and Spectacle's active-window capture
+  omitted those effect pixels on this session; those images alone cannot verify
+  compositor controls. No whole-desktop screenshot was used.
+- Wayland UI rows (Chinese compact and English dark) passed at measured effective
+  scales **1×, 1.5× and 2×**: a 740×480 window produced 740×480, 1110×720 and 1480×960
+  images. The host display is 2×, so the first two use QT_SCALE_FACTOR=0.5/0.75.
+  With those overrides the protocol declined ownership and canonical client buttons
+  remained visible; with the native 2× scale ownership was active. This is layout
+  and fallback coverage, not acceptance of real multi-monitor scaling.
+- Screenshots were inspected for selected sidebar alignment, frosted-header scrolling,
+  dates, memories, information and solid fallback. The date-card action now has white
+  ink over its shaded image; long daily labels have three lines and a smaller font.
+- Bright, dark and checkerboard photo fixtures passed the final Wayland Chinese compact
+  and English dark rows: **4 passed / 0 failed**, including initialization/cleanup.
+  Native control ownership remained active. Scrolling and fallback screenshots in
+  `/tmp/nkphotos-final-contrast/` were inspected; this does not imply final user approval
+  of the visual design. Further verification was stopped at the user's request.
 
-回忆支持主动创建，并新增有界的自动日期回顾；尚未运行验收。超大图库的连续索引和长时间
-运行时的持续到期清理尚未完成。自动审批另外拒绝了每小时到期清理改动，理由为不可逆自动删除；
-没有应用该改动，也没有绕过拒绝。
+The first expanded UI run stopped because its test stayed in a newly created empty
+album before reopening a photo. The test now navigates back through the real All
+Photos action. The successful complete run above includes that correction.
 
-Application-owned screenshot support is implemented in source. No new screenshot
-has been captured. Pending captures must use disposable profiles and synthetic or
-redistributable media, then be linked to their exact source commit.
+### Reproduction and local evidence / 复验与本地产物
+
+```sh
+cmake -S . -B ~/.cache/nkphotos-build -G Ninja -DNKPHOTOS_BUILD_TESTS=ON
+cmake --build ~/.cache/nkphotos-build --target nkphotos photos_tests photos_ui_tests photos_desktop_tests --parallel 2
+ctest --test-dir ~/.cache/nkphotos-build --output-on-failure
+
+NKPHOTOS_PRIVATE_TEST_BUS=1 QT_QPA_PLATFORM=wayland dbus-run-session \
+  --config-file="$PWD/tests/session-bus.conf" -- ~/.cache/nkphotos-build/photos_desktop_tests
+QT_QPA_PLATFORM=wayland NKPHOTOS_REQUIRE_NATIVE_CONTROLS=1 \
+  NKPHOTOS_ARTIFACT_DIR=/tmp/nkphotos-review ~/.cache/nkphotos-build/photos_ui_tests \
+  galleryViewerAndKeyboard:chinese-compact galleryViewerAndKeyboard:english-dark
+```
+
+Use the custom bus configuration: a plain `dbus-run-session` can still activate
+system-installed portal/file-manager services. An earlier test exposed that behavior;
+the final configuration has no service directories. It prevents missing-service
+cases from launching desktop applications. Stopping two processes from that earlier
+attempt was denied by automatic approval; no alternate cleanup was attempted.
+
+Local, disposable evidence (not committed artifacts):
+
+- `~/.cache/nkphotos-build/Testing/Temporary/LastTest.log`: complete passing CTest run.
+- `/tmp/nkphotos-final-software/`, `/tmp/nkphotos-final-scale1/`,
+  `/tmp/nkphotos-final-scale1.5/`, `/tmp/nkphotos-final-scale2/`: UI scenes and fallbacks.
+- `/tmp/nkphotos-final-native/`: date-card readability refinements.
+- `/tmp/nkphotos-visual-check-9uybxlnu/controls.png`, `window-controls.json`,
+  `controls-meta.json`: actual bounded compositor pixels, ownership and capture scale.
+
+Qt emits QML build-tool path warnings and notices about optional installed plugins
+without local build targets. KF6 marks the pre-6.28 export API deprecated; it remains
+in use for compatibility with the declared KF6 6.0 minimum. None failed the build.
+
+### Remaining acceptance / 仍待验收
+
+- Actual desktop file/folder pickers and Open With: accept/cancel, focus/parenting,
+  remembered/revoked portal grants; real FileManager1 selection in Dolphin or another
+  manager; real Fcitx5/IBus candidate-window interaction. Synthetic preedit events
+  and private-bus mocks do not replace these checks.
+- Real NkShot copy opening, saving and refresh, including sandbox grants; native
+  window-button click/hover/maximize/minimize and real multi-monitor transitions.
+- Import/recovery interruptions, batch cancellation, removable/read-only sources,
+  representative video codecs and memory playback with local music remain broader
+  library acceptance work; the counts above do not certify every expanded workflow.
+- Packaged dependency validation for KF6WindowSystem on org.kde.Platform//6.11.
+  No new FileManager1 sandbox permission has been added.
+- Indexing remains nonrecursive, capped at 20,000 files or 10 seconds per refresh.
+  Recovery/expiry handles at most 100 operations/items at startup; there is no
+  periodic cleanup. The earlier hourly-deletion change was denied and remains unapplied.
+
+真实输入法、桌面选择器/文件管理器、NkShot 以及打包后的权限与依赖仍待联调。
+核心、界面和协议回归通过不等于这些项目已完成，也不等于用户已认可最终视觉。
 
 ## Historical baseline / 历史基线
 
