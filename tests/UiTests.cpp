@@ -197,6 +197,26 @@ private slots:
         };
         auto *sidebarPanel = window->findChild<QQuickItem *>("librarySidebar");
         QVERIFY(sidebarPanel);
+        auto *plane = window->findChild<QQuickItem *>("sidebarPlane");
+        auto *content = window->findChild<QQuickItem *>("contentPlane");
+        QVERIFY(plane);
+        QVERIFY(content);
+        QVERIFY(plane->property("nativeBlurActive").isValid());
+        QVERIFY(!plane->property("sampling").toBool());
+        QCOMPARE(plane->property("tintStrength").toReal(), dark ? .92 : .90);
+        QCOMPARE(content->property("color").value<QColor>().alpha(), 255);
+        const int expectedAlpha = plane->property("nativeBlurActive").toBool()
+                                    ? qRound((dark ? .92 : .90) * 255) : 255;
+        QCOMPARE(plane->property("color").value<QColor>().alpha(), expectedAlpha);
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_VERIFY(!plane->isVisible());
+        QCOMPARE(bounds(content).left(), 0.);
+        QVERIFY(!plane->property("nativeBlurActive").toBool());
+        QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_VERIFY(plane->isVisible());
+        QCOMPARE(bounds(content).left(), plane->width());
         const auto rows = namedItems(sidebarPanel, "libraryRow");
         QVERIFY(rows.size() >= 10);
         for (auto *row : rows) {
@@ -229,11 +249,18 @@ private slots:
         }
         // Check both sides of responsive breakpoints, including a collapsed
         // sidebar.
-        for (const int width : {740, 850, 899, 900, 993, 994, 1080, 1440}) {
+        for (const int width : {740, 849, 850, 899, 900, 993, 994, 1080, 1440}) {
           window->setWidth(width);
           for (const bool sidebar : {true, false}) {
             preferences->setProperty("sidebar", sidebar);
             QTest::qWait(80);
+            const qreal inset = sidebar ? (width < 850 ? 174 : 194) : 0;
+            QCOMPARE(bounds(content).left(), inset);
+            QCOMPARE(bounds(content).right(), qreal(width));
+            QCOMPARE(bounds(plane), QRectF(0, 0, inset, window->height()));
+            QCOMPARE(plane->isVisible(), sidebar);
+            if (!sidebar)
+              QVERIFY(!plane->property("nativeBlurActive").toBool());
             auto *row = window->findChild<QQuickItem *>("headerRow");
             QVERIFY(row);
             qreal previousRight = -1;
@@ -275,9 +302,9 @@ private slots:
           theme->setProperty("reduceTransparency", fallback == "reduced");
           theme->setProperty("materialMode",
                              fallback == "solid" ? "solid" : "auto");
-          QTRY_VERIFY(!window->property("translucentSidebar").toBool());
-          auto *plane = window->findChild<QQuickItem *>("sidebarPlane");
-          QVERIFY(plane);
+          QTRY_VERIFY(!window->property("translucentHeader").toBool());
+          QTRY_VERIFY(!plane->property("nativeBlurActive").toBool());
+          QCOMPARE(plane->property("color").value<QColor>().alpha(), 255);
           QCOMPARE(plane->opacity(), 1.0);
           QTest::qWait(100);
           if (!artifacts.isEmpty())
@@ -439,6 +466,10 @@ private slots:
         QVERIFY(picture);
         QTRY_COMPARE_WITH_TIMEOUT(picture->property("status").toInt(),1,5000);
         QCOMPARE(window->property("viewing").toBool(),true);
+        QTRY_VERIFY(!plane->isVisible());
+        QCOMPARE(plane->width(), 0.);
+        QCOMPARE(bounds(content).left(), 0.);
+        QVERIFY(!plane->property("nativeBlurActive").toBool());
         auto *viewer=window->findChild<QQuickItem *>("photoViewer");
         auto *zoom=window->findChild<QQuickItem *>("zoomArea");
         QVERIFY(viewer); QVERIFY(zoom);
@@ -470,6 +501,8 @@ private slots:
         QTRY_VERIFY(!window->property("infoVisible").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_COMPARE(window->property("viewing").toBool(), false);
+        QTRY_VERIFY(plane->isVisible());
+        QCOMPARE(bounds(content).left(), plane->width());
         // Missing files are visible as unavailable, never replaced by another selection.
         const QUrl selected=library.selected().value("url").toUrl();
         QVERIFY(QFile::remove(selected.toLocalFile())); library.refresh();
@@ -488,6 +521,7 @@ private slots:
 };
 int main(int argc,char **argv) {
     QGuiApplication app(argc,argv);
+    QQuickWindow::setDefaultAlphaBuffer(true);
     app.setOrganizationName("NkPhotosTests"); app.setApplicationName("UiSynthetic");
     QQuickStyle::setStyle("Basic");
     UiTests test; return QTest::qExec(&test,argc,argv);

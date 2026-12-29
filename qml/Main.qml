@@ -6,6 +6,7 @@ import QtQuick.Window
 import QtQuick.Effects
 import QtCore
 import Kos.Ui
+import Nk.Photos as Photos
 
 KosAppWindow {
     id: root
@@ -46,13 +47,14 @@ KosAppWindow {
     }
     readonly property int sidebarWidth: width < 850 ? 174 : 194
     readonly property int toolbarHeight: LiquidStyle.toolbarButtonHeight + 20
-    readonly property real toolbarWidth: width - (sidebarShown ? sidebarWidth : 0)
+    readonly property int sidebarInset: sidebarShown ? sidebarWidth : 0
+    readonly property real toolbarWidth: width - sidebarInset
     readonly property bool dateNavigationShown: libraryShown && photoLibrary.mode !== "trash" && photoLibrary.mode !== "memory"
     readonly property bool compactToolbar: dateNavigationShown && toolbarWidth < (sidebarShown ? 800 : 900)
     readonly property int headerHeight: toolbarHeight + (compactToolbar ? 40 : 0)
     readonly property bool sidebarShown: preferences.sidebar && !viewing
     readonly property bool libraryShown: !viewing && browserPage === "library"
-    readonly property bool translucentSidebar: !AppTheme.reduceTransparency && AppTheme.materialMode !== "solid" && GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property bool translucentHeader: !AppTheme.reduceTransparency && AppTheme.materialMode !== "solid" && GraphicsInfo.api !== GraphicsInfo.Software
     readonly property bool hasNotice: !!photoLibrary.message || !!editorBridge.message || !!shareBridge.message || photoLibrary.busy
     readonly property int contentInset: libraryShown && !hasNotice ? headerHeight : 0
     readonly property bool inputMethodComposing: activeFocusItem && activeFocusItem.inputMethodComposing === true
@@ -194,11 +196,12 @@ KosAppWindow {
             Rectangle {
                 objectName: "contentPlane"
                 anchors.fill: parent
+                anchors.leftMargin: root.sidebarInset
                 color: AppTheme.contentBackground
             }
             ColumnLayout {
                 anchors.fill: parent; spacing: 0
-                anchors.leftMargin: root.sidebarShown ? root.sidebarWidth : 0
+                anchors.leftMargin: root.sidebarInset
                 anchors.topMargin: root.headerHeight - root.contentInset
                 Rectangle {
                     Layout.fillWidth: true; implicitHeight: Math.max(40,notice.implicitHeight+20)
@@ -261,32 +264,19 @@ KosAppWindow {
             registerAsDefault: false
             blur: .6
         }
-        // Extend the real content edge beneath the sidebar; neither navigation
-        // nor its background is in the capture, so there is no feedback loop.
+        // The gallery stops at the divider. Only the compositor can tint this area.
         Item {
             id: sidebarSurface
             objectName: "sidebarSurface"
             width: root.sidebarWidth; height: parent.height
             visible: root.sidebarShown; clip: true
-            ShaderEffectSource {
-                id: sidebarSource
-                sourceItem: root.translucentSidebar ? contentScene : null
-                sourceRect: Qt.rect(root.sidebarWidth, 0, Math.min(160, root.toolbarWidth), contentScene.height)
-                textureSize: Qt.size(160, Math.min(1024, contentScene.height))
-                live: root.sidebarShown && root.translucentSidebar
-                recursive: false; visible: false
-            }
-            MultiEffect {
-                anchors.fill: parent
-                source: sidebarSource
-                visible: root.translucentSidebar
-                blurEnabled: true; blur: .35; blurMax: 64
-                autoPaddingEnabled: false
-            }
-            Rectangle {
+            LiquidSidebarSurface {
                 objectName: "sidebarPlane"
-                anchors.fill: parent; color: AppTheme.sidebar
-                opacity: root.translucentSidebar ? .95 : 1
+                width: root.sidebarInset; height: parent.height
+                enabled: AppTheme.materialMode !== "solid"
+                surfaceColor: AppTheme.sidebar
+                backdrop: null
+                nativeBlur: Photos.KosSidebarBlur {}
             }
             Rectangle {
                 anchors.right: parent.right; width: 1; height: parent.height
@@ -318,7 +308,7 @@ KosAppWindow {
                 anchors.left: sidebarHeader.right; anchors.right: parent.right
                 anchors.top: parent.top
                 height: root.headerHeight + (root.contentInset > 0 ? 24 : 0)
-                layer.enabled: root.translucentSidebar && root.contentInset > 0
+                layer.enabled: root.translucentHeader && root.contentInset > 0
                 layer.effect: MultiEffect {
                     maskEnabled: true; maskSource: headerFade
                     maskThresholdMin: .5; maskSpreadAtMin: 1
@@ -341,7 +331,7 @@ KosAppWindow {
                     tintStrength: AppTheme.dark ? .58 : .64
                     materialOpacity: 1
                     refractionStrength: 0; highlightStrength: 0
-                    reduceTransparency: !root.translucentSidebar
+                    reduceTransparency: !root.translucentHeader
                     fallbackColor: AppTheme.contentBackground
                 }
             }
@@ -362,7 +352,7 @@ KosAppWindow {
             Item {
                 id: sidebarHeader
                 objectName: "sidebarHeader"
-                width: root.sidebarShown ? root.sidebarWidth : 0
+                width: root.sidebarInset
                 height: root.toolbarHeight
                 visible: width > 0
                 Label {

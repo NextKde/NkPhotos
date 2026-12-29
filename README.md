@@ -89,8 +89,10 @@ text-editing dialogs preserve input-method preedit when handling Enter/Escape.
   Square photo thumbnails start below the toolbar and scroll underneath it.
   The toolbar fades downward from a light or dark frosted surface, with liquid
   controls above it. Keyboard navigation reveals selected photos below the toolbar.
-  Sidebar icons and selected labels use the theme accent; its 95% tint covers a
-  blurred extension of the content edge. Reduced transparency uses a solid sidebar.
+  Sidebar icons and selected labels use the theme accent. The shared sidebar spans
+  the header and navigation. When KWin blur is active its background is 90% opaque
+  in light mode and 92% in dark mode. Reduced transparency, software rendering or
+  unavailable blur gives a solid background. Photos stop at the divider.
 
 ## Development and review
 
