@@ -27,6 +27,7 @@
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc,argv);
+    QQuickWindow::setDefaultAlphaBuffer(true);
     app.setOrganizationName("NextKde"); app.setOrganizationDomain("nextks.org");
     app.setApplicationName("org.nextks.photos"); app.setApplicationVersion("0.1.0");
     app.setApplicationDisplayName("NkPhotos"); app.setDesktopFileName("org.nextks.photos");
