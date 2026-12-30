@@ -55,7 +55,7 @@ jobs:
         run: |
           test "$(uname -m)" = "$ARCH"
           sudo apt-get -o Acquire::Retries=2 update
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree \
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils ostree \
             python3-gi gir1.2-flatpak-1.0 python3-pil dbus-x11 xvfb xauth
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
           flatpak install --user --assumeyes --noninteractive flathub org.kde.Sdk//6.11 org.kde.Platform//6.11
