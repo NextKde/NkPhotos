@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "ShareBridge.h"
+#include "EditorBridge.h"
+#include <QScopeGuard>
 #include <QDBusConnectionInterface>
 #include <QDBusContext>
 #include <QDBusObjectPath>
 #include <QDBusUnixFileDescriptor>
 #include <QDesktopServices>
 #include <QFile>
+#include <QFileInfo>
 #include <QTemporaryDir>
 #include <QWindow>
 #include <QtTest>
@@ -55,6 +58,28 @@ public slots:
   }
 };
 
+// The private session bus deliberately has no real editor or activation files.
+class DocumentsMock : public QObject {
+  Q_OBJECT
+  Q_CLASSINFO("D-Bus Interface", "org.freedesktop.portal.Documents")
+public:
+  QString recipient;
+  QStringList permissions;
+  QString document;
+  QString filePath;
+public slots:
+  QString Add(const QDBusUnixFileDescriptor &fd, bool, bool) {
+    filePath = QFileInfo(QString("/proc/self/fd/%1").arg(fd.fileDescriptor())).symLinkTarget();
+    return "test-copy";
+  }
+  void GrantPermissions(const QString &id, const QString &app, const QStringList &grants) {
+    document = id;
+    recipient = app;
+    permissions = grants;
+  }
+  QByteArray GetMountPoint() { return QByteArray("/test-documents"); }
+};
+
 class DesktopTests : public QObject {
   Q_OBJECT
   QTemporaryDir scratch;
@@ -90,6 +115,42 @@ private slots:
         "/org/freedesktop/portal/desktop", &portal,
         QDBusConnection::ExportAllSlots));
     QDesktopServices::setUrlHandler("file", this, "captureFolder");
+  }
+  void missingEditorPreservesOriginalAndCopy() {
+    auto bus = QDBusConnection::sessionBus();
+    QVERIFY(!bus.interface()->isServiceRegistered("org.nextkde.nkshot").value());
+    DocumentsMock documents;
+    QVERIFY(bus.registerService("org.freedesktop.portal.Documents"));
+    const QString path = "/org/freedesktop/portal/documents";
+    QVERIFY(bus.registerObject(path, &documents, QDBusConnection::ExportAllSlots));
+    // Exercise only the portal path, never an installed executable.
+    const auto previous = qgetenv("FLATPAK_ID");
+    qputenv("FLATPAK_ID", "org.nextks.photos");
+    auto cleanup = qScopeGuard([&] {
+      bus.unregisterObject(path);
+      bus.unregisterService("org.freedesktop.portal.Documents");
+      if (previous.isNull())
+        qunsetenv("FLATPAK_ID");
+      else
+        qputenv("FLATPAK_ID", previous);
+    });
+    EditorBridge bridge;
+    QSignalSpy copies(&bridge, &EditorBridge::copyCreated);
+    bridge.editCopy(source, QUrl::fromLocalFile(scratch.path()));
+    QTRY_COMPARE_WITH_TIMEOUT(copies.size(), 1, 15000);
+    QVERIFY(!bridge.busy());
+    QVERIFY2(bridge.message().contains("NkShot is unavailable"), qPrintable(bridge.message()));
+    const auto copy = copies.first().first().toUrl().toLocalFile();
+    QVERIFY(copy != source.toLocalFile());
+    QCOMPARE(documents.filePath, QFileInfo(copy).canonicalFilePath());
+    QCOMPARE(documents.document, QString("test-copy"));
+    QCOMPARE(documents.recipient, QString("org.nextkde.nkshot"));
+    QCOMPARE(documents.permissions, QStringList({"read", "write"}));
+    for (const auto &fileName : {copy, source.toLocalFile()}) {
+      QFile file(fileName);
+      QVERIFY(file.open(QIODevice::ReadOnly));
+      QCOMPARE(file.readAll(), QByteArray("synthetic desktop handoff"));
+    }
   }
   void showItemsPreservesLiteralPath() {
     auto bus = QDBusConnection::sessionBus();

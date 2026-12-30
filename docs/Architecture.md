@@ -106,7 +106,7 @@ and file sizes follow the system region, while native desktop dialogs follow the
 desktop language. Date filtering retains ISO keys. Automatic Memories use the
 existing generation marker to format untouched date names; custom names remain literal.
 
-`PhotosWindowControls` wraps canonical KosWindowControls without modifying it.
+The pinned `KosWindowControlsHost` owns the shared controls and their optional adapter.
 It loads the optional Kos.SurfaceShape WindowControlSlot dynamically and publishes
 the actual action rectangles. Client buttons retain layout space and yield drawing
 and input only after `active` confirms compositor ownership. Unavailable/revoked
@@ -114,7 +114,7 @@ protocol support restores the canonical client buttons. This requires neither
 application-specific KWin rules nor background sampling.
 
 语言偏好下次启动生效，临时启动参数不覆盖偏好；系统地区独立控制日期、数字、大小格式。
-自动回忆仅格式化未改名的日期标题，自定义标题原样保留。窗口按钮通过应用层可选适配器
+自动回忆仅格式化未改名的日期标题，自定义标题原样保留。窗口按钮通过公共可选适配器
 接入 NextKde 协议，收到接管确认才交出绘制与输入，协议不可用时回退 canonical 控件。
 搜索、集合命名、信息和回忆编辑在输入法预编辑期间保留 Enter/Escape 的输入法处理。
 

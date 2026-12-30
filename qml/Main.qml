@@ -460,7 +460,7 @@ KosAppWindow {
                     }
                 }
                 Rectangle { width: 1; height: 18; color: AppTheme.withAlpha(AppTheme.text,.10) }
-                PhotosWindowControls { objectName: "photosWindowControls"; targetWindow: root; actions: root.windowActions; maximizeMode: true; circleSize: 14; buttonWidth: 22; buttonHeight: 22; spacing: 6 }
+                Photos.KosWindowControlsHost { objectName: "photosWindowControls"; targetWindow: root; actions: root.windowActions }
             }
             Item {
                 id: compactDateSlot

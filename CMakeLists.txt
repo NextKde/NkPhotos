@@ -24,11 +24,11 @@ qt_add_qml_module(photos_ui URI Nk.Photos VERSION 1.0 RESOURCE_PREFIX /qt/qml
         qml/VideoViewer.qml qml/SlideshowControls.qml
         qml/LibrarySidebar.qml qml/DateBrowser.qml qml/CollectionBrowser.qml
         qml/LibraryDialog.qml qml/LibraryDialogs.qml qml/MemoryEditor.qml
-        qml/MediaInfoPanel.qml qml/LibraryActionMenu.qml qml/PhotosWindowControls.qml)
+        qml/MediaInfoPanel.qml qml/LibraryActionMenu.qml)
 include("${CMAKE_CURRENT_SOURCE_DIR}/third_party/nextkdeAppDemo/shared/platform/sidebar/KosSidebarBlur.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/third_party/nextkdeAppDemo/shared/platform/windowcontrols/KosWindowControlsHost.cmake")
 kos_add_sidebar_blur(photos_ui)
-qt_add_resources(photos_ui photos_window_controls PREFIX "/nkphotos/platform"
-    BASE qml FILES qml/NativeWindowControls.qml)
+kos_add_window_controls(photos_ui)
 target_link_libraries(photos_ui PUBLIC Kos::Ui Kos::UiPlugin Qt6::QuickControls2 Qt6::QuickDialogs2)
 target_link_libraries(nkphotos PRIVATE photos_core photos_ui photos_uiplugin)
 qt_add_translations(nkphotos

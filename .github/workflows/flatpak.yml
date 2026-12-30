@@ -1,0 +1,92 @@
+name: Check NkPhotos and Flatpak candidates
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  regression:
+    name: Synthetic gallery, controls and private desktop bus
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    timeout-minutes: 30
+    steps:
+      - name: Install Qt and the private bus test tools
+        run: |
+          pacman -Syu --noconfirm --needed git cmake ninja dbus qt6-base qt6-tools qt6-declarative \
+            qt6-5compat qt6-svg qt6-multimedia-ffmpeg wayland kwindowsystem noto-fonts noto-fonts-cjk
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Run all three test suites with disposable data
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNKPHOTOS_BUILD_TESTS=ON
+          cmake --build build --parallel 2
+          export HOME="$(mktemp -d)" XDG_RUNTIME_DIR="$(mktemp -d)"
+          ctest --test-dir build --no-tests=error --output-on-failure --timeout 240
+
+  package:
+    name: Offline installation and reload (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    env:
+      ARCH: ${{ matrix.arch }}
+      APP: org.nextks.photos
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          submodules: recursive
+          persist-credentials: false
+      - name: Provision the native KDE SDK and runtime
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder ostree \
+            python3-gi gir1.2-flatpak-1.0 python3-pil dbus-x11 xvfb xauth
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --assumeyes --noninteractive flathub org.kde.Sdk//6.11 org.kde.Platform//6.11
+      - name: Build a pinned application and its corresponding sources
+        run: |
+          set -euo pipefail
+          mkdir dist
+          git rev-parse HEAD > dist/revision
+          git rev-parse HEAD:third_party/nextkdeAppDemo > dist/kos-ui
+          test "$(cat dist/kos-ui)" = "$(git -C third_party/nextkdeAppDemo rev-parse HEAD)"
+          flatpak info --user --show-commit org.kde.Sdk//6.11 > dist/sdk
+          flatpak info --user --show-commit org.kde.Platform//6.11 > dist/runtime
+          jq --arg rev "$(cat dist/revision)" \
+            '.modules[-1].sources = [{"type":"git","url":"https://github.com/NextKde/NkPhotos.git","commit":$rev}]' \
+            "packaging/flatpak/$APP.json" > "dist/$APP.json"
+          flatpak-builder --user --arch="$ARCH" --default-branch=stable --disable-rofiles-fuse \
+            --bundle-sources --state-dir="$RUNNER_TEMP/state" --repo="$RUNNER_TEMP/repo" \
+            "$RUNNER_TEMP/application" "dist/$APP.json"
+          /usr/bin/python3 packaging/flatpak/export-candidate.py --arch "$ARCH" --repo "$RUNNER_TEMP/repo" \
+            --output dist --revision "$(cat dist/revision)"
+          test "$(cat dist/sdk)" = "$(flatpak info --user --show-commit org.kde.Sdk//6.11)"
+          test "$(cat dist/runtime)" = "$(flatpak info --user --show-commit org.kde.Platform//6.11)"
+      - name: Verify installed application, window module and data preservation
+        env:
+          NKPHOTOS_CI_RUNNER: ${{ runner.environment }}
+        run: |
+          xvfb-run -a -s '-screen 0 1360x900x24' dbus-run-session -- /usr/bin/python3 packaging/flatpak/smoke.py
+          (cd dist && sha256sum * > "$RUNNER_TEMP/checksums" && mv "$RUNNER_TEMP/checksums" SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: nkphotos-candidate-${{ matrix.arch }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
