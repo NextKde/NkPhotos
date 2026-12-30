@@ -43,9 +43,8 @@ private slots:
     component.setData(R"(
             import QtQuick
             import Nk.Photos
-            PhotosWindowControls {
+            KosWindowControlsHost {
                 targetWindow: Window { visible: false }
-                maximizeMode: true; circleSize: 14; buttonWidth: 22; buttonHeight: 22; spacing: 6
                 platformComponent: Component {
                     Item {
                         property var target
@@ -242,6 +241,11 @@ private slots:
                 << "supported"
                 << (platform && platform->property("supported").toBool())
                 << "active" << controls->property("compositorActive").toBool();
+        if (qEnvironmentVariableIsSet("NKPHOTOS_REQUIRE_CONTROLS_MODULE")) {
+          QVERIFY(platform);
+          QVERIFY(controls->property("platformReady").toBool());
+          QCOMPARE(platform->property("target").value<QObject *>(), controls);
+        }
         if (qEnvironmentVariableIsSet("NKPHOTOS_REQUIRE_NATIVE_CONTROLS")) {
           QVERIFY(platform);
           QTRY_VERIFY_WITH_TIMEOUT(
@@ -499,6 +503,11 @@ private slots:
         QCoreApplication::sendEvent(metadataTitle, &cancelPreedit);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!window->property("infoVisible").toBool());
+        // The gallery shortcut is gated by the popup and IME. Wait for the
+        // real viewer to regain focus before delivering the second Escape.
+        QTRY_VERIFY(!window->property("popupOpen").toBool());
+        QTRY_VERIFY(!window->property("inputMethodComposing").toBool());
+        QTRY_VERIFY(viewer->hasActiveFocus());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_COMPARE(window->property("viewing").toBool(), false);
         QTRY_VERIFY(plane->isVisible());

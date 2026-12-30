@@ -1,7 +1,7 @@
 # Source provenance
 
 - Kos.Ui: NextKde/nextkdeAppDemo, commit
-  `4aef0af171952b9c0f7da62dce199ccb51183426`, pinned git submodule. GPL-3.0;
+  `6650680b0731a1322dfbd8dbff195772566f148e`, pinned git submodule. GPL-3.0;
   original LICENSE/NOTICE remain inside the dependency.
 - `qml/ZoomArea.qml`: KDE/koko, commit
   `ff8a5343cd51de6984142a73b06059b28d456e43`, originally
