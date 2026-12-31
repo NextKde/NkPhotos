@@ -100,6 +100,7 @@ class PhotoLibrary : public QAbstractListModel {
     Q_INVOKABLE void showAlbum(const QString &id);
     Q_INVOKABLE void showMemory(const QString &id);
     Q_INVOKABLE void openFiles(const QList<QUrl> &urls);
+    void openEditingCopy(const QUrl &url);
     // Viewing focus is independent of the stable-ID batch selection.
     Q_INVOKABLE void select(int index);
     Q_INVOKABLE void selectById(const QString &id);
@@ -160,7 +161,8 @@ private:
     void startNext();
     void applySnapshot(LibrarySnapshot result);
     void rebuild();
-    void scheduleScan();
+    enum class ScanScope { Library, EditingCopy };
+    void scheduleScan(ScanScope scope = ScanScope::Library);
     void startScan();
     void updateWatches();
     void persist();

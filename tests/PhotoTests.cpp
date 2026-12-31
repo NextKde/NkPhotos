@@ -242,6 +242,44 @@ private slots:
         header.close();
         QVERIFY(ImageProvider::decode(source(huge),{80,80}).isNull());
     }
+    void editingCopyOpensAheadOfPendingRefresh() {
+        QTemporaryDir sourceDir, edits;
+        auto original = QUrl::fromLocalFile(image(sourceDir.path(), "original.png"));
+        const auto copy = QUrl::fromLocalFile(edits.filePath("edited.png"));
+        QVERIFY(EditorBridge::createCopy(original, copy).error.isEmpty());
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        QTRY_VERIFY(!model.loading());
+        model.addFolder(QUrl::fromLocalFile(sourceDir.path()));
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(model.rowCount(), 1);
+        model.select(0);
+        QSignalSpy opened(&model, &PhotoLibrary::viewRequested);
+        bool indexedBeforeOpen = false, resumed = false;
+        connect(&model, &PhotoLibrary::scannedCountChanged, this, [&] {
+            if (!model.scannedCount()) return;
+            if (opened.isEmpty()) indexedBeforeOpen = true;
+            else resumed = true;
+        });
+        // Returning from the portal activates the window before the copy is ready.
+        model.refresh();
+        model.openEditingCopy(copy);
+        QCOMPARE(model.selected().value("url").toUrl(), original);
+        QTRY_COMPARE_WITH_TIMEOUT(opened.size(), 1, 5000);
+        QCOMPARE(model.selected().value("url").toUrl(), copy);
+        QVERIFY(!indexedBeforeOpen);
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(opened.size(), 1);
+        QVERIFY(resumed);
+        QCOMPARE(model.selected().value("url").toUrl(), copy);
+        // A late result must not reopen the viewer after navigation.
+        model.openEditingCopy(copy);
+        model.showCollection("all");
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(opened.size(), 1);
+        QCOMPARE(model.rowCount(), 1);
+        model.select(0);
+        QCOMPARE(model.selected().value("url").toUrl(), original);
+    }
     void selectedFileIsRefreshedAfterExternalChange() {
         QTemporaryDir dir; const auto path=image(dir.path(),"changed.png");
         PhotoLibrary model(std::make_shared<ImageRegistry>());

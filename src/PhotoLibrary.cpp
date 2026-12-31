@@ -119,14 +119,23 @@ void PhotoLibrary::applySnapshot(LibrarySnapshot result)
             for (const auto &entry : m_sessionEntries)
                 if (entry.available) m_registry->sources.insert(entry.token,entry.source);
         }
-        rebuild(); updateWatches();
+        const bool openRequested = result.sessionResult && m_openAfterScan
+            && result.sessionGeneration == m_sessionGeneration;
+        const auto requested = m_requestedSelection;
+        if (openRequested && !result.scanComplete)
+            showCollection("session");
+        else {
+            rebuild();
+            updateWatches();
+        }
         emit foldersChanged(); emit collectionsChanged();
         if (!result.createdAlbum.isEmpty()) emit albumCreated(result.createdAlbum);
         if (!result.createdMemory.isEmpty()) emit memoryCreated(result.createdMemory);
-        if (result.sessionResult && result.sessionGeneration == m_sessionGeneration && m_mode == "session" && m_openAfterScan) {
-            for (const auto &entry : m_visible) if (entry.url == m_requestedSelection) { m_selected = entry.id; break; }
+        if (openRequested && m_mode == "session") {
+            for (const auto &entry : m_visible) if (entry.url == requested) { m_selected = entry.id; break; }
             if (selectedIndex() < 0 && !m_visible.isEmpty()) m_selected = m_visible.first().id;
             m_requestedSelection.clear(); m_openAfterScan = false;
+            if (!result.scanComplete) updateWatches();
             emit changed();
             if (selectedIndex() >= 0) emit viewRequested();
         }
@@ -457,6 +466,17 @@ void PhotoLibrary::openFiles(const QList<QUrl> &urls)
     showCollection("session"); m_requestedSelection=m_session.first();m_openAfterScan=true;
     scheduleScan();
 }
+void PhotoLibrary::openEditingCopy(const QUrl &url)
+{
+    if (!url.isLocalFile()) return;
+    // The portal reactivates the window and starts a library refresh. Keep
+    // the current image visible until this single, newly saved file is ready.
+    m_session = {url};
+    ++m_sessionGeneration;
+    m_requestedSelection = url;
+    m_openAfterScan = true;
+    scheduleScan(ScanScope::EditingCopy);
+}
 void PhotoLibrary::select(int row)
 {
     if(row<0 || row>=m_visible.size())return;
@@ -598,20 +618,24 @@ QVariantList PhotoLibrary::memoryItems(const QString &id) const
 }
 void PhotoLibrary::dismissMessage(){m_message.clear();m_scanMessage.clear();emit changed();}
 void PhotoLibrary::refresh(){scheduleScan();}
-void PhotoLibrary::scheduleScan()
+void PhotoLibrary::scheduleScan(ScanScope scope)
 {
-    if(m_scanQueued){m_scanAgain=true;return;}
-    m_scanQueued=true;
-    // This serial job scans sources; changing the viewed collection does not invalidate indexing.
+    const bool fullScan = scope == ScanScope::Library;
+    if (fullScan && m_scanQueued) { m_scanAgain = true; return; }
+    const auto cancel = std::make_shared<std::atomic_bool>(false);
+    if (fullScan) {
+        m_scanQueued = true;
+        m_scanCancel = cancel;
+    }
     const QStringList extensions=m_extensions;
-    m_scanCancel = std::make_shared<std::atomic_bool>(false);
-    const auto cancel=m_scanCancel;
     QPointer<PhotoLibrary> guard(this);
     const QList<QUrl> session=m_session;
     const quint64 generation=m_sessionGeneration;
-    enqueue([extensions,cancel,session,generation,guard](LibraryStore &store){
+    enqueue([extensions,cancel,session,generation,guard,fullScan](LibraryStore &store){
         if (cancel->load()) return LibrarySnapshot{};
-        auto result=store.scanSources(extensions,cancel,[guard,cancel](int count) {
+        // Only a full scan walks sources. An editing copy uses the same file
+        // validation and session mapping, ahead of the interrupted refresh.
+        auto result = !fullScan ? store.snapshot() : store.scanSources(extensions,cancel,[guard,cancel](int count) {
             if (!guard || cancel->load()) return;
             QMetaObject::invokeMethod(guard.data(), [guard,cancel,count] {
                 if (!guard || !guard->m_scanQueued || guard->m_scanCancel != cancel || cancel->load()) return;
@@ -631,7 +655,7 @@ void PhotoLibrary::scheduleScan()
             }
         }
         return cancel->load() ? LibrarySnapshot{} : result;
-    },{},false,true);
+    },{},false,fullScan);
 }
 void PhotoLibrary::startScan(){scheduleScan();}
 ScanResult PhotoLibrary::scan(const QStringList &directories,const QList<QUrl> &files,
