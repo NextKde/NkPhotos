@@ -116,11 +116,14 @@ in use for compatibility with the declared KF6 6.0 minimum. None failed the buil
 - Test the first scan of 800 synthetic images on a slow portal mount without F5.
   Verify progress past ten seconds, responsive navigation and all 800 unique rows.
   Revoke the directory, refresh, relink it and check that the warning clears.
-  Cancel SaveFile and confirm that nothing is written. Accept a new filename,
+  In one session cancel SaveFile on a PNG (no copy or grant), accept the default
+  for a different JPEG and reopen the PNG. Each suggestion must match the
+  source and extension and use a fresh name. For the accepted JPEG,
   compare the copy and original hashes and inodes, and check the editor only
   receives read/write on that file. See [index limits](Architecture.md).
 
   在慢速门户目录一次加入 800 张合成图片，期间切换侧栏，核对完整计数和撤权重授权。
+  同进程先取消 PNG 编辑，再接受 JPEG 默认名，再次编辑 PNG，核对每次名称和扩展名。
   验证取消不写文件、确认后原图和副本哈希相同且 inode 不同、编辑器仅获副本读写权限。
 - Indexing remains nonrecursive.
   Recovery/expiry handles at most 100 operations/items at startup; there is no

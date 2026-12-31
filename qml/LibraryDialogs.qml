@@ -13,8 +13,7 @@ Item {
     property string dateKey: ""
     property string dateLabel: ""
     property url targetUrl
-    property url editSource
-    readonly property bool anyOpen: nameDialog.visible || confirmDialog.visible || albumDialog.visible || filesDialog.visible || importDialog.visible || folderDialog.visible || exportDialog.visible || relinkDialog.visible || editDialog.visible || resultsDialog.visible || startupDialog.visible || startupFolderDialog.visible || languageDialog.visible
+    readonly property bool anyOpen: nameDialog.visible || confirmDialog.visible || albumDialog.visible || filesDialog.visible || importDialog.visible || folderDialog.visible || exportDialog.visible || relinkDialog.visible || editPicker.active || resultsDialog.visible || startupDialog.visible || startupFolderDialog.visible || languageDialog.visible
     function freeze(ids) { return Array.from(ids || photoLibrary.actionIds()) }
     function openFiles() { filesDialog.open() }
     function importFiles() { importDialog.open() }
@@ -31,9 +30,9 @@ Item {
     }
     function exportItems(ids) { frozenIds = freeze(ids); exportDialog.open() }
     function editItem(photo) {
-        editSource = photo.url
-        editDialog.selectedFile = editorBridge.suggestedCopy(editSource)
-        editDialog.open()
+        if (editPicker.active) return
+        editPicker.sourcePhoto = photo.url
+        editPicker.active = true
     }
     function relinkFolder(url) { targetUrl = url; relinkDialog.open() }
     function addToAlbum(ids) { frozenIds = freeze(ids); albumDialog.open() }
@@ -60,11 +59,26 @@ Item {
     FolderDialog { id: folderDialog; title: qsTr("Add a referenced folder — originals stay in place"); onAccepted: photoLibrary.addFolder(selectedFolder) }
     FolderDialog { id: exportDialog; title: qsTr("Export original files to a folder"); onAccepted: photoLibrary.exportOriginals(root.frozenIds, selectedFolder) }
     FolderDialog { id: relinkDialog; title: qsTr("Locate this folder in its new location"); onAccepted: photoLibrary.relinkFolder(root.targetUrl, selectedFolder) }
-    FileDialog {
-        id: editDialog
-        title: qsTr("Choose where to save the editing copy")
-        fileMode: FileDialog.SaveFile
-        onAccepted: editorBridge.editCopy(root.editSource, selectedFile)
+    // The Qt portal helper can reuse its first current_name after Cancel.
+    // Give each editing copy its own SaveFile request and native helper.
+    Loader {
+        id: editPicker
+        active: false
+        property url sourcePhoto
+        onLoaded: {
+            item.selectedFile = editorBridge.suggestedCopy(sourcePhoto)
+            item.open()
+        }
+        sourceComponent: FileDialog {
+            objectName: "editCopyDialog"
+            title: qsTr("Choose where to save the editing copy")
+            fileMode: FileDialog.SaveFile
+            onAccepted: {
+                editorBridge.editCopy(editPicker.sourcePhoto, selectedFile)
+                editPicker.active = false
+            }
+            onRejected: editPicker.active = false
+        }
     }
     FolderDialog {
         id: startupFolderDialog

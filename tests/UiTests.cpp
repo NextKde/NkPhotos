@@ -4,11 +4,13 @@
 #include "PhotoLibrary.h"
 #include "ShareBridge.h"
 #include <QDir>
+#include <QFileInfo>
 #include <QImageReader>
 #include <QInputMethodEvent>
 #include <QJSValue>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPointer>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
@@ -349,6 +351,29 @@ private slots:
         QTRY_VERIFY(!viewMenu->property("visible").toBool());
         auto *dialogs = window->findChild<QObject *>("libraryDialogs");
         QVERIFY(dialogs);
+        if (!chinese && !dark && !compact) {
+            // A reused native SaveFile helper can keep its first initial selection
+            // even when selectedFile changes. Cancel must retire that helper.
+            QStringList names;
+            for (const auto &name : {QString("Photo 1.png"), QString("Other.jpg"), QString("Photo 1.png")}) {
+                const auto source = QUrl::fromLocalFile(scratch.path() + "/images/" + name);
+                const QVariantMap photo{{"url", source}};
+                QVERIFY(QMetaObject::invokeMethod(dialogs, "editItem", Q_ARG(QVariant, photo)));
+                QTRY_VERIFY(dialogs->property("anyOpen").toBool());
+                QPointer<QObject> picker = dialogs->findChild<QObject *>("editCopyDialog");
+                QVERIFY(picker);
+                QTRY_VERIFY(picker->property("visible").toBool());
+                const auto suggested = picker->property("selectedFile").toUrl().fileName();
+                QVERIFY(suggested.startsWith(QFileInfo(name).completeBaseName() + "-edited-"));
+                QCOMPARE(QFileInfo(suggested).suffix(), QFileInfo(name).suffix());
+                QVERIFY(!names.contains(suggested));
+                names << suggested;
+                QVERIFY(QMetaObject::invokeMethod(picker, "reject"));
+                QTRY_VERIFY(!dialogs->property("anyOpen").toBool());
+                QTRY_VERIFY_WITH_TIMEOUT(picker.isNull(), 1000);
+                QVERIFY(!editor.busy());
+            }
+        }
         QVERIFY(QMetaObject::invokeMethod(dialogs, "languagePreferences"));
         auto *languageDialog =
             window->findChild<QObject *>("languagePreferences");
