@@ -292,6 +292,83 @@ private slots:
         QVERIFY(restored.selected().value("favorite").toBool());
         QVERIFY(QFileInfo::exists(path));
     }
+    void successfulRescanClearsOnlySourceWarnings() {
+        QTemporaryDir dir;
+        const QString folder = dir.filePath("source");
+        const QString restored = dir.filePath("restored");
+        QVERIFY(QDir().mkdir(folder));
+        QVERIFY(!image(folder, "sample.png").isEmpty());
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        const QUrl url = QUrl::fromLocalFile(folder);
+        model.addFolder(url);
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(model.rowCount(), 1);
+        model.select(0);
+        const auto id = model.selected().value("id");
+        QVERIFY(QDir().rename(folder, restored));
+        model.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QVERIFY(model.message().contains("unavailable"));
+        QVERIFY(!model.folders().first().toMap().value("available").toBool());
+        model.relinkFolder(url, QUrl::fromLocalFile(restored));
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(model.rowCount(), 1);
+        QCOMPARE(model.entry(id.toString()).value("available").toBool(), true);
+        QVERIFY2(model.message().isEmpty(), qPrintable(model.message()));
+        model.openFiles({QUrl("https://example.invalid/ignored")});
+        const QString unrelated = model.message();
+        QVERIFY(!unrelated.isEmpty());
+        model.refresh();
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QCOMPARE(model.message(), unrelated);
+    }
+    void firstFolderScanLoadsEightHundredFiles() {
+        QTemporaryDir dir;
+        const auto first = image(dir.path(), "sample.png");
+        for (int i = 1; i < 800; ++i)
+            QVERIFY(QFile::copy(first, dir.filePath(QString::number(i) + ".png")));
+        PhotoLibrary model(std::make_shared<ImageRegistry>());
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 5000);
+        QTimer heartbeat;
+        QSignalSpy ticks(&heartbeat, &QTimer::timeout);
+        heartbeat.start(5);
+        model.addFolder(QUrl::fromLocalFile(dir.path()));
+        QTRY_VERIFY_WITH_TIMEOUT(!model.loading(), 90000);
+        QCOMPARE(model.rowCount(), 800);
+        QVERIFY(ticks.size() > 0);
+        QVERIFY2(model.message().isEmpty(), qPrintable(model.message()));
+    }
+    void canceledBatchKeepsCommittedItemsAndResumes() {
+        QTemporaryDir root, dir;
+        const auto first = image(dir.path(), "sample.png");
+        for (int i = 1; i < 270; ++i)
+            QVERIFY(QFile::copy(first, dir.filePath(QString::number(i) + ".png")));
+        LibraryStore store(root.path());
+        QVERIFY(store.open({}, {}));
+        QVERIFY(store.addFolder(QUrl::fromLocalFile(dir.path())).error.isEmpty());
+        const auto cancel = std::make_shared<std::atomic_bool>(false);
+        int committed = 0;
+        const auto partial = store.scanSources({"png"}, cancel, [&](int count) {
+            committed = count;
+            cancel->store(true);
+        });
+        QVERIFY(committed > 0 && committed <= 128);
+        QCOMPARE(partial.entries.size(), committed);
+        QVERIFY(partial.memories.isEmpty());
+        const QString id = partial.entries.first().id;
+        QVERIFY(store.setFlag({id}, "favorite", true).error.isEmpty());
+        cancel->store(false);
+        QList<int> counts;
+        const auto complete = store.scanSources({"png"}, cancel, [&](int count) { counts.append(count); });
+        QVERIFY(complete.error.isEmpty());
+        QCOMPARE(complete.entries.size(), 270);
+        QVERIFY(counts.size() >= 3);
+        QCOMPARE(counts.last(), 270);
+        int kept = 0;
+        for (const auto &entry : complete.entries)
+            if (entry.id == id && entry.favorite && entry.available) ++kept;
+        QCOMPARE(kept, 1);
+    }
     void rapidCollectionChangesDiscardStaleScans() {
         QTemporaryDir first,second;
         for(int i=0;i<50;++i) image(first.path(),QString::number(i)+".png");
@@ -308,8 +385,16 @@ private slots:
         QTemporaryDir dir;
         const QString path = image(dir.path(),"source.png");
         QFile original(path); QVERIFY(original.open(QIODevice::ReadOnly)); const auto bytes = original.readAll(); original.close();
-        const auto first = EditorBridge::createCopy(QUrl::fromLocalFile(path),QUrl::fromLocalFile(dir.path()));
-        const auto second = EditorBridge::createCopy(QUrl::fromLocalFile(path),QUrl::fromLocalFile(dir.path()));
+        const auto input = QUrl::fromLocalFile(path);
+        EditorBridge bridge;
+        const auto first = EditorBridge::createCopy(input, bridge.suggestedCopy(input));
+        const auto second = EditorBridge::createCopy(input, bridge.suggestedCopy(input));
+        QVERIFY(!EditorBridge::createCopy(input, input).error.isEmpty());
+        QVERIFY(!EditorBridge::createCopy(input, first.copy).error.isEmpty());
+        const auto link = dir.filePath("link.png");
+        QVERIFY(QFile::link(path, link));
+        QVERIFY(!EditorBridge::createCopy(input, QUrl::fromLocalFile(link)).error.isEmpty());
+        QVERIFY(!EditorBridge::createCopy(input, QUrl::fromLocalFile(dir.filePath("bad.desktop"))).error.isEmpty());
         QVERIFY(first.error.isEmpty()); QVERIFY(second.error.isEmpty());
         QVERIFY(first.copy != second.copy); QVERIFY(first.copy.toLocalFile() != path);
         QFile copy(first.copy.toLocalFile()); QVERIFY(copy.open(QIODevice::ReadOnly)); QCOMPARE(copy.readAll(),bytes);

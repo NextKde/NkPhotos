@@ -113,7 +113,16 @@ in use for compatibility with the declared KF6 6.0 minimum. None failed the buil
   library acceptance work; the counts above do not certify every expanded workflow.
 - Packaged dependency validation for KF6WindowSystem on org.kde.Platform//6.11.
   No new FileManager1 sandbox permission has been added.
-- Indexing remains nonrecursive, capped at 20,000 files or 10 seconds per refresh.
+- Test the first scan of 800 synthetic images on a slow portal mount without F5.
+  Verify progress past ten seconds, responsive navigation and all 800 unique rows.
+  Revoke the directory, refresh, relink it and check that the warning clears.
+  Cancel SaveFile and confirm that nothing is written. Accept a new filename,
+  compare the copy and original hashes and inodes, and check the editor only
+  receives read/write on that file. See [index limits](Architecture.md).
+
+  在慢速门户目录一次加入 800 张合成图片，期间切换侧栏，核对完整计数和撤权重授权。
+  验证取消不写文件、确认后原图和副本哈希相同且 inode 不同、编辑器仅获副本读写权限。
+- Indexing remains nonrecursive.
   Recovery/expiry handles at most 100 operations/items at startup; there is no
   periodic cleanup. The earlier hourly-deletion change was denied and remains unapplied.
 

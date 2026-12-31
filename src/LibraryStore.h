@@ -48,7 +48,8 @@ public:
     bool open(const QStringList &legacyFolders, const QStringList &legacyFavorites);
     LibrarySnapshot snapshot();
     LibrarySnapshot scanSources(const QStringList &extensions,
-                                const std::shared_ptr<std::atomic_bool> &cancel);
+                                const std::shared_ptr<std::atomic_bool> &cancel,
+                                const std::function<void(int)> &batchCommitted = {});
     LibrarySnapshot addFolder(const QUrl &url);
     LibrarySnapshot removeFolder(const QUrl &url);
     LibrarySnapshot relinkFolder(const QUrl &oldUrl, const QUrl &newUrl);

@@ -11,6 +11,8 @@
 #include <QDBusInterface>
 #include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
+#include <fcntl.h>
+#include <sys/stat.h>
 
 EditorBridge::EditorBridge(QObject *parent) : QObject(parent)
 {
@@ -25,25 +27,30 @@ EditorBridge::EditorBridge(QObject *parent) : QObject(parent)
     });
 }
 EditorBridge::~EditorBridge() { m_job.waitForFinished(); }
-void EditorBridge::editCopy(const QUrl &source, const QUrl &destinationFolder)
+QUrl EditorBridge::suggestedCopy(const QUrl &source) const
+{
+    const QFileInfo input(source.toLocalFile());
+    const QString file = input.completeBaseName() + "-edited-" + QUuid::createUuid().toString(QUuid::Id128).left(8)
+        + (input.suffix().isEmpty() ? QString() : "." + input.suffix());
+    return QUrl::fromLocalFile(input.dir().filePath(file));
+}
+void EditorBridge::editCopy(const QUrl &source, const QUrl &destinationFile)
 {
     if (m_busy) return;
     m_busy = true; m_message.clear(); emit changed();
-    m_job.setFuture(QtConcurrent::run([source,destinationFolder] { return launch(createCopy(source,destinationFolder)); }));
+    m_job.setFuture(QtConcurrent::run([source,destinationFile] { return launch(createCopy(source,destinationFile)); }));
 }
-EditorResult EditorBridge::createCopy(const QUrl &source, const QUrl &destinationFolder)
+EditorResult EditorBridge::createCopy(const QUrl &source, const QUrl &destinationFile)
 {
-    QFileInfo input(source.toLocalFile());
-    QFileInfo destination(destinationFolder.toLocalFile());
-    if (!source.isLocalFile() || !destinationFolder.isLocalFile() || !input.isFile() || input.isSymLink()
-        || !destination.isDir() || !input.isReadable() || input.size() > 64 * 1024 * 1024)
+    const QFileInfo input(source.toLocalFile()), destination(destinationFile.toLocalFile());
+    if (!source.isLocalFile() || !destinationFile.isLocalFile() || !input.isFile() || input.isSymLink()
+        || !destination.isAbsolute() || !input.isReadable() || input.size() > 64 * 1024 * 1024)
         return {{},tr("Cannot prepare an editing copy. Choose an accessible image and destination folder.")};
-    const QString file = input.completeBaseName() + "-edited-" + QUuid::createUuid().toString(QUuid::Id128).left(8)
-        + (input.suffix().isEmpty() ? QString() : "." + input.suffix());
-    const QString target = QDir(destination.absoluteFilePath()).filePath(file);
-    // QFile::copy refuses existing destinations, including collisions. No overwrites.
-    if (!QFile::copy(input.absoluteFilePath(), target))
-        return {{},tr("Could not save the editing copy. Choose another folder and try again.")};
+    const QString target = destination.absoluteFilePath();
+    // A SaveFile overwrite confirmation must never authorize replacing an original or a sibling.
+    if (destination.isSymLink() || input.suffix().compare(destination.suffix(), Qt::CaseInsensitive) != 0
+        || !QFile::copy(input.absoluteFilePath(), target))
+        return {{},tr("Could not save the editing copy. Choose a new filename with the original extension.")};
     QFileInfo after(input.absoluteFilePath());
     if (after.size() != input.size() || after.lastModified() != input.lastModified()) {
         return {QUrl::fromLocalFile(target),tr("The source changed while copying. The copy was kept but was not sent to NkShot.")};
@@ -64,22 +71,45 @@ EditorResult EditorBridge::launch(EditorResult result)
     }
     // Both sandboxed and host editors receive a document-portal path, never a
     // path private to this application's sandbox. The original is never exported.
-    QFile file(result.copy.toLocalFile());
-    if (!file.open(QIODevice::ReadOnly)) return fail(tr("The editing copy is no longer accessible."));
+    const auto unavailable = tr("The editing copy is no longer accessible.");
+    const auto shareError = tr("The desktop could not share the editing copy. It remains available in Opened images.");
+    const QFileInfo copy(result.copy.toLocalFile());
+    QDBusUnixFileDescriptor fd;
+    fd.giveFileDescriptor(::open(QFile::encodeName(copy.absoluteFilePath()).constData(),
+                                 O_RDWR | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+    struct stat st;
+    if (!fd.isValid() || ::fstat(fd.fileDescriptor(), &st) != 0 || !S_ISREG(st.st_mode))
+        return fail(unavailable);
     QDBusInterface documents("org.freedesktop.portal.Documents", "/org/freedesktop/portal/documents",
                              "org.freedesktop.portal.Documents",QDBusConnection::sessionBus());
     documents.setTimeout(5000);
-    QDBusUnixFileDescriptor fd(file.handle());
-    const QDBusReply<QString> added = documents.call("Add",QVariant::fromValue(fd),true,true);
-    if (!added.isValid() || added.value().isEmpty())
-        return fail(tr("The desktop could not share the editing copy. It remains available in Opened images."));
-    const QDBusReply<void> grant = documents.call("GrantPermissions",added.value(),"org.nextkde.nkshot",QStringList{"read","write"});
     const QDBusReply<QByteArray> mount = documents.call("GetMountPoint");
-    if (!grant.isValid() || !mount.isValid())
-        return fail(tr("Could not grant NkShot access to the editing copy. The copy has been kept."));
+    if (!mount.isValid()) return fail(shareError);
     QByteArray mountBytes = mount.value();
     if (mountBytes.endsWith('\0')) mountBytes.chop(1);
-    const QString shared = QDir(QString::fromUtf8(mountBytes)).filePath(added.value() + '/' + QFileInfo(file).fileName());
+    const QDir root(QFile::decodeName(mountBytes));
+    if (!root.isAbsolute() || root.isRoot() || mountBytes.contains('\0')) return fail(shareError);
+
+    // SaveFile already exported exactly <mount>/<document-id>/<filename>.
+    // Adding its FUSE fd again can fail after dentry invalidation. Never grant
+    // the ID of a directory document, even if the requested file is inside it.
+    const QString relative = root.relativeFilePath(copy.absoluteFilePath());
+    QString id;
+    if (!relative.startsWith("../") && relative != "..") {
+        const auto parts = relative.split('/');
+        if (parts.size() != 2 || parts.last() != copy.fileName()) return fail(shareError);
+        id = parts.first();
+    } else {
+        // Ordinary local destinations need a writable fd for a writable grant.
+        const QDBusReply<QString> added = documents.call("Add",QVariant::fromValue(fd),true,true);
+        if (!added.isValid()) return fail(shareError);
+        id = added.value();
+    }
+    if (id.isEmpty() || id == "." || id == ".." || id.contains('/')) return fail(shareError);
+    const QDBusReply<void> grant = documents.call("GrantPermissions",id,"org.nextkde.nkshot",QStringList{"read","write"});
+    if (!grant.isValid())
+        return fail(tr("Could not grant NkShot access to the editing copy. The copy has been kept."));
+    const QString shared = root.filePath(id + '/' + copy.fileName());
     QDBusInterface editor("org.nextkde.nkshot","/MainApplication","org.kde.KDBusService",QDBusConnection::sessionBus());
     editor.setTimeout(10000);
     const QDBusReply<int> opened = editor.call("CommandLine",QStringList{"nkshot","--edit-existing",shared},QString(),QVariantMap{});

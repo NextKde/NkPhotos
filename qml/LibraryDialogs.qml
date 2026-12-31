@@ -30,7 +30,11 @@ Item {
         languageDialog.open()
     }
     function exportItems(ids) { frozenIds = freeze(ids); exportDialog.open() }
-    function editItem(photo) { editSource = photo.url; editDialog.open() }
+    function editItem(photo) {
+        editSource = photo.url
+        editDialog.selectedFile = editorBridge.suggestedCopy(editSource)
+        editDialog.open()
+    }
     function relinkFolder(url) { targetUrl = url; relinkDialog.open() }
     function addToAlbum(ids) { frozenIds = freeze(ids); albumDialog.open() }
     function createAlbum(ids) { task = "createAlbum"; frozenIds = freeze(ids || []); nameField.text = ""; nameDialog.open() }
@@ -56,7 +60,12 @@ Item {
     FolderDialog { id: folderDialog; title: qsTr("Add a referenced folder — originals stay in place"); onAccepted: photoLibrary.addFolder(selectedFolder) }
     FolderDialog { id: exportDialog; title: qsTr("Export original files to a folder"); onAccepted: photoLibrary.exportOriginals(root.frozenIds, selectedFolder) }
     FolderDialog { id: relinkDialog; title: qsTr("Locate this folder in its new location"); onAccepted: photoLibrary.relinkFolder(root.targetUrl, selectedFolder) }
-    FolderDialog { id: editDialog; title: qsTr("Choose where to save the editing copy"); onAccepted: editorBridge.editCopy(root.editSource, selectedFolder) }
+    FileDialog {
+        id: editDialog
+        title: qsTr("Choose where to save the editing copy")
+        fileMode: FileDialog.SaveFile
+        onAccepted: editorBridge.editCopy(root.editSource, selectedFile)
+    }
     FolderDialog {
         id: startupFolderDialog
         title: qsTr("Choose the folder to show on startup")

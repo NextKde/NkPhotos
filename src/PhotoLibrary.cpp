@@ -47,6 +47,7 @@ PhotoLibrary::PhotoLibrary(std::shared_ptr<ImageRegistry> registry, QObject *par
         m_loading = false; m_busy = false; m_progress = 1;
         if (result.scanComplete) {
             m_scanQueued = false;
+            if (m_scannedCount) { m_scannedCount = 0; emit scannedCountChanged(); }
             if (m_scanAgain) { m_scanAgain = false; scheduleScan(); }
         }
         emit changed(); emit operationChanged();
@@ -63,6 +64,12 @@ PhotoLibrary::~PhotoLibrary()
 }
 void PhotoLibrary::enqueue(Work work, const QString &label, bool cancellable, bool scan)
 {
+    // Prioritize an explicit edit/import/source change over a long scan.
+    // Already committed items survive. The next pass runs after the queued work.
+    if (!scan && m_scanQueued) {
+        m_scanCancel->store(true);
+        m_scanAgain = true;
+    }
     m_jobs.push_back({std::move(work),label,cancellable,scan});
     startNext();
 }
@@ -89,7 +96,10 @@ void PhotoLibrary::startNext()
 }
 void PhotoLibrary::applySnapshot(LibrarySnapshot result)
 {
-    if (!result.error.isEmpty()) m_message = result.error;
+    if (result.scanComplete && result.ready)
+        m_scanMessage = result.error;
+    else if (!result.error.isEmpty())
+        m_message = result.error;
     if (!result.results.isEmpty()) m_operationResults = result.results;
     if (result.ready) {
         m_snapshot = result;
@@ -586,7 +596,7 @@ QVariantList PhotoLibrary::memoryItems(const QString &id) const
         }
     return result;
 }
-void PhotoLibrary::dismissMessage(){m_message.clear();emit changed();}
+void PhotoLibrary::dismissMessage(){m_message.clear();m_scanMessage.clear();emit changed();}
 void PhotoLibrary::refresh(){scheduleScan();}
 void PhotoLibrary::scheduleScan()
 {
@@ -594,11 +604,21 @@ void PhotoLibrary::scheduleScan()
     m_scanQueued=true;
     // This serial job scans sources; changing the viewed collection does not invalidate indexing.
     const QStringList extensions=m_extensions;
+    m_scanCancel = std::make_shared<std::atomic_bool>(false);
     const auto cancel=m_scanCancel;
+    QPointer<PhotoLibrary> guard(this);
     const QList<QUrl> session=m_session;
     const quint64 generation=m_sessionGeneration;
-    enqueue([extensions,cancel,session,generation](LibraryStore &store){
-        auto result=store.scanSources(extensions,cancel);
+    enqueue([extensions,cancel,session,generation,guard](LibraryStore &store){
+        if (cancel->load()) return LibrarySnapshot{};
+        auto result=store.scanSources(extensions,cancel,[guard,cancel](int count) {
+            if (!guard || cancel->load()) return;
+            QMetaObject::invokeMethod(guard.data(), [guard,cancel,count] {
+                if (!guard || !guard->m_scanQueued || guard->m_scanCancel != cancel || cancel->load()) return;
+                guard->m_scannedCount = count;
+                emit guard->scannedCountChanged();
+            }, Qt::QueuedConnection);
+        });
         if(!session.isEmpty() && !cancel->load()) {
             const auto scanResult=LibraryStore::scan({},session,extensions,cancel);
             if(scanResult.limited)result.error=tr("Opening files paused at its time or file limit. Open a smaller selection.");
@@ -610,7 +630,7 @@ void PhotoLibrary::scheduleScan()
                 if(e.id.isEmpty())e.id="session:"+e.url.toString();
             }
         }
-        return result;
+        return cancel->load() ? LibrarySnapshot{} : result;
     },{},false,true);
 }
 void PhotoLibrary::startScan(){scheduleScan();}

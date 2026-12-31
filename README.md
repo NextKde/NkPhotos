@@ -58,7 +58,8 @@ Show in file manager requests selection through freedesktop FileManager1; if tha
 interface is unavailable, a notice explains that only the containing folder was
 requested. Open With associates the chooser with the current Wayland/X11 window.
 
-Edit creates a separate, uniquely named file and opens it through
+Edit suggests a unique name in the save dialog. Choose a new filename with
+the original extension. Existing files are never replaced. The copy opens through
 `nkshot --edit-existing` or its supported desktop activation interface. A failed
 handoff retains the copy. Actual cross-Flatpak NkShot integration remains pending;
 an Open With result also does not establish that a receiving app sent anything.

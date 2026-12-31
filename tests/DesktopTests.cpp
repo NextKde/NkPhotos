@@ -67,8 +67,15 @@ public:
   QStringList permissions;
   QString document;
   QString filePath;
+  int accessMode = -1;
+  bool reuse = false;
+  bool persistent = false;
+  QString mountPoint;
 public slots:
-  QString Add(const QDBusUnixFileDescriptor &fd, bool, bool) {
+  QString Add(const QDBusUnixFileDescriptor &fd, bool reuseExisting, bool persist) {
+    accessMode = fcntl(fd.fileDescriptor(), F_GETFL) & O_ACCMODE;
+    reuse = reuseExisting;
+    persistent = persist;
     filePath = QFileInfo(QString("/proc/self/fd/%1").arg(fd.fileDescriptor())).symLinkTarget();
     return "test-copy";
   }
@@ -77,7 +84,7 @@ public slots:
     recipient = app;
     permissions = grants;
   }
-  QByteArray GetMountPoint() { return QByteArray("/test-documents"); }
+  QByteArray GetMountPoint() { return QFile::encodeName(mountPoint) + char(0); }
 };
 
 class DesktopTests : public QObject {
@@ -116,10 +123,21 @@ private slots:
         QDBusConnection::ExportAllSlots));
     QDesktopServices::setUrlHandler("file", this, "captureFolder");
   }
+  void missingEditorPreservesOriginalAndCopy_data() {
+    QTest::addColumn<QString>("relativePath");
+    QTest::newRow("regular destination needs writable Add") << "outside.png";
+    QTest::newRow("SaveFile returns a single document") << "doc/abc123/copy.png";
+    QTest::newRow("never grant a directory document") << "doc/def456/Edits/copy.png";
+  }
   void missingEditorPreservesOriginalAndCopy() {
+    QFETCH(QString, relativePath);
+    const auto copyPath = scratch.filePath(relativePath);
+    QVERIFY(QDir().mkpath(QFileInfo(copyPath).absolutePath()));
     auto bus = QDBusConnection::sessionBus();
     QVERIFY(!bus.interface()->isServiceRegistered("org.nextkde.nkshot").value());
     DocumentsMock documents;
+    documents.mountPoint = scratch.filePath("doc");
+    QVERIFY(QDir().mkpath(documents.mountPoint));
     QVERIFY(bus.registerService("org.freedesktop.portal.Documents"));
     const QString path = "/org/freedesktop/portal/documents";
     QVERIFY(bus.registerObject(path, &documents, QDBusConnection::ExportAllSlots));
@@ -136,16 +154,30 @@ private slots:
     });
     EditorBridge bridge;
     QSignalSpy copies(&bridge, &EditorBridge::copyCreated);
-    bridge.editCopy(source, QUrl::fromLocalFile(scratch.path()));
+    bridge.editCopy(source, QUrl::fromLocalFile(copyPath));
     QTRY_COMPARE_WITH_TIMEOUT(copies.size(), 1, 15000);
     QVERIFY(!bridge.busy());
-    QVERIFY2(bridge.message().contains("NkShot is unavailable"), qPrintable(bridge.message()));
     const auto copy = copies.first().first().toUrl().toLocalFile();
+    QCOMPARE(copy, copyPath);
     QVERIFY(copy != source.toLocalFile());
-    QCOMPARE(documents.filePath, QFileInfo(copy).canonicalFilePath());
-    QCOMPARE(documents.document, QString("test-copy"));
-    QCOMPARE(documents.recipient, QString("org.nextkde.nkshot"));
-    QCOMPARE(documents.permissions, QStringList({"read", "write"}));
+    if (relativePath.startsWith("doc/")) {
+      // A document-portal FD can appear deleted to a second Add.
+      QVERIFY(documents.filePath.isEmpty());
+    } else {
+      QCOMPARE(documents.filePath, QFileInfo(copy).canonicalFilePath());
+      QCOMPARE(documents.accessMode, O_RDWR);
+      QVERIFY(documents.reuse);
+      QVERIFY(documents.persistent);
+    }
+    if (relativePath.contains("/Edits/")) {
+      QVERIFY(bridge.message().contains("could not share"));
+      QVERIFY(documents.recipient.isEmpty());
+    } else {
+      QVERIFY2(bridge.message().contains("NkShot is unavailable"), qPrintable(bridge.message()));
+      QCOMPARE(documents.document, relativePath.startsWith("doc/") ? QString("abc123") : QString("test-copy"));
+      QCOMPARE(documents.recipient, QString("org.nextkde.nkshot"));
+      QCOMPARE(documents.permissions, QStringList({"read", "write"}));
+    }
     for (const auto &fileName : {copy, source.toLocalFile()}) {
       QFile file(fileName);
       QVERIFY(file.open(QIODevice::ReadOnly));

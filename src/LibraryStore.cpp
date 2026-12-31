@@ -390,66 +390,100 @@ ScanResult LibraryStore::scan(const QStringList &directories, const QList<QUrl> 
     return result;
 }
 LibrarySnapshot LibraryStore::scanSources(const QStringList &extensions,
-                                          const std::shared_ptr<std::atomic_bool> &cancel)
+                                          const std::shared_ptr<std::atomic_bool> &cancel,
+                                          const std::function<void(int)> &batchCommitted)
 {
+    // Keep one iterator on the serial worker. A batch boundary commits progress
+    // without restarting the directory, re-decoding its prefix or needing F5.
+    constexpr int BatchSize = 128, BatchMs = 1500;
+    constexpr int MaxVisited = 100000, MaxScanMs = 180000;
     struct Source { QString id, path; };
     QList<Source> sources;
-    QSqlQuery roots(m_db); roots.exec("SELECT id,path FROM sources");
+    QSqlQuery roots(m_db); roots.exec("SELECT id,path FROM sources ORDER BY rowid");
     while (roots.next()) sources.append({roots.value(0).toString(), roots.value(1).toString()});
     QHash<QString,PhotoEntry> known;
-    QSqlQuery indexed(m_db);indexed.exec("SELECT * FROM media");
-    while(indexed.next()){PhotoEntry e=rowEntry(indexed);known.insert(e.source.path,e);}
-    QElapsedTimer scanBudget;scanBudget.start();
-    int discovered = 0;
+    QSqlQuery indexed(m_db); indexed.exec("SELECT * FROM media");
+    while (indexed.next() && !cancel->load()) {
+        const PhotoEntry e = rowEntry(indexed);
+        known.insert(e.source.path, e);
+    }
+    QElapsedTimer scanBudget; scanBudget.start();
+    int discovered = 0, visited = 0;
+    bool limited = false, unavailable = false;
     for (const auto &source : sources) {
-        if (cancel->load()) break;
-        ScanResult result;
-        const QFileInfo directory(source.path);
-        if(!directory.isDir() || !directory.isReadable())result.unavailable.append(source.path);
-        else {
-            QDirIterator iterator(source.path,QDir::Files|QDir::NoDotAndDotDot|QDir::NoSymLinks,QDirIterator::NoIteratorFlags);
-            while(iterator.hasNext() && !cancel->load()) {
-                iterator.next();const QFileInfo info=iterator.fileInfo();
-                if(!extensions.contains(info.suffix().toLower()))continue;
-                if(discovered+result.entries.size()>=MaxEntries || scanBudget.elapsed()>10000){result.limited=true;break;}
-                if(!info.isReadable()){result.unavailable.append(info.absoluteFilePath());continue;}
-                PhotoEntry e=known.value(info.absoluteFilePath());
-                if(e.id.isEmpty() || !e.available || e.source.bytes!=info.size() || e.source.modified!=info.lastModified().toMSecsSinceEpoch())
-                    e=inspect(info.absoluteFilePath());
-                result.entries.append(e);
+        if (cancel->load() || limited || !m_error.isEmpty()) break;
+        const auto accessible = [&] {
+            const QFileInfo directory(source.path);
+            return directory.isDir() && !directory.isSymLink() && directory.isReadable();
+        };
+        QList<PhotoEntry> batch;
+        QElapsedTimer slice; slice.start();
+        const auto flush = [&] {
+            if (batch.isEmpty()) return true;
+            if (cancel->load() || !begin()) return false;
+            for (auto &entry : batch) {
+                if (entry.id.isEmpty()) entry.id = idForPath(entry.source.path);
+                if (entry.id.isEmpty()) {
+                    entry.id = uuid();
+                    entry.importedAt = QDateTime::currentMSecsSinceEpoch();
+                }
+                if (cancel->load() || !saveEntry(entry)
+                    || !execute("INSERT OR IGNORE INTO media_sources(media_id,source_id,relative_path) VALUES(?,?,?)",
+                                {entry.id,source.id,QDir(source.path).relativeFilePath(entry.source.path)})) {
+                    rollback();
+                    return false;
+                }
+            }
+            if (cancel->load()) { rollback(); return false; }
+            if (!commit()) return false;
+            discovered += batch.size();
+            batch.clear();
+            if (batchCommitted) batchCommitted(discovered);
+            slice.restart();
+            return true;
+        };
+        if (accessible()) {
+            QDirIterator it(source.path, QDir::Files | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            while (!cancel->load() && it.hasNext()) {
+                if (++visited > MaxVisited || scanBudget.elapsed() >= MaxScanMs) { limited = true; break; }
+                it.next();
+                const QFileInfo info = it.fileInfo();
+                if (!extensions.contains(info.suffix().toLower())) continue;
+                if (discovered + batch.size() >= MaxEntries) { limited = true; break; }
+                if (!info.isReadable() || info.isSymLink()) { unavailable = true; continue; }
+                PhotoEntry e = known.value(info.absoluteFilePath());
+                if (e.id.isEmpty() || !e.available || e.source.bytes != info.size()
+                    || e.source.modified != info.lastModified().toMSecsSinceEpoch())
+                    e = inspect(info.absoluteFilePath());
+                if (!e.available) { unavailable = true; continue; }
+                batch.append(e);
+                if ((batch.size() >= BatchSize || slice.elapsed() >= BatchMs) && !flush()) break;
             }
         }
-        // A canceled/truncated/inaccessible scan never makes conclusions about absent records.
-        if (cancel->load()) break;
-        if (!begin()) break;
-        if (cancel->load()) { rollback(); break; }
-        bool ok = execute("UPDATE sources SET available=? WHERE id=?", {QFileInfo(source.path).isReadable(), source.id});
-        for (auto e : result.entries) {
-            if (cancel->load() || discovered >= MaxEntries) break;
-            e.id = idForPath(e.source.path);
-            if (e.id.isEmpty()) { e.id = uuid(); e.importedAt = QDateTime::currentMSecsSinceEpoch(); }
-            ok = ok && saveEntry(e)
-                && execute("INSERT OR IGNORE INTO media_sources(media_id,source_id,relative_path) VALUES(?,?,?)",
-                           {e.id,source.id,QDir(source.path).relativeFilePath(e.source.path)});
-            ++discovered;
-            if (!ok) break;
-        }
-        if (!ok || cancel->load()) { rollback(); if (!ok) break; }
-        else if (!commit()) break;
-        if (result.limited || discovered >= MaxEntries) { m_error = QObject::tr("This refresh reached its 20,000-file or 10-second indexing limit. Choose smaller source folders to include omitted files."); break; }
-        if (!result.unavailable.isEmpty()) m_error = QObject::tr("Some files or folders are unavailable. Reopen their location to grant access again.");
+        if (cancel->load() || !m_error.isEmpty() || !flush() || cancel->load()) break;
+        const bool available = accessible();
+        if (!available) unavailable = true;
+        if (!execute("UPDATE sources SET available=? WHERE id=?", {available,source.id})) break;
     }
+    if (m_error.isEmpty() && limited)
+        m_error = QObject::tr("This refresh reached its indexing limit. Choose smaller source folders to include omitted files.");
+    else if (m_error.isEmpty() && unavailable)
+        m_error = QObject::tr("Some files or folders are unavailable. Reopen their location to grant access again.");
     // Verify each known locator directly. Never infer absence from the contents of a scan.
     if (!cancel->load()) {
-        QSqlQuery all(m_db); all.exec("SELECT id,path FROM media WHERE tombstone=0");
+        QSqlQuery all(m_db); all.exec("SELECT id,path,available FROM media WHERE tombstone=0");
         QList<QPair<QString,bool>> availability;
         while (all.next() && !cancel->load()) {
             const QFileInfo info(all.value(1).toString());
-            availability.append({all.value(0).toString(), info.isFile() && info.isReadable() && !info.isSymLink()});
+            const bool available = info.isFile() && info.isReadable() && !info.isSymLink();
+            if (available != all.value(2).toBool()) availability.append({all.value(0).toString(), available});
         }
-        if (!cancel->load() && begin()) {
+        if (!cancel->load() && !availability.isEmpty() && begin()) {
             bool ok = true;
-            for (const auto &item : availability) ok = ok && execute("UPDATE media SET available=? WHERE id=?", {item.second,item.first});
+            for (const auto &item : availability) {
+                if (cancel->load() || !ok) break;
+                ok = execute("UPDATE media SET available=? WHERE id=?", {item.second,item.first});
+            }
             if (ok && !cancel->load()) commit(); else rollback();
         }
     }
