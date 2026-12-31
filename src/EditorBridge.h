@@ -14,9 +14,10 @@ public:
     ~EditorBridge() override;
     bool busy() const { return m_busy; }
     QString message() const { return m_message; }
-    Q_INVOKABLE void editCopy(const QUrl &source, const QUrl &destinationFolder);
+    Q_INVOKABLE QUrl suggestedCopy(const QUrl &source) const;
+    Q_INVOKABLE void editCopy(const QUrl &source, const QUrl &destinationFile);
     Q_INVOKABLE void dismiss() { m_message.clear(); emit changed(); }
-    static EditorResult createCopy(const QUrl &source, const QUrl &destinationFolder);
+    static EditorResult createCopy(const QUrl &source, const QUrl &destinationFile);
 signals:
     void changed();
     void copyCreated(const QUrl &url);

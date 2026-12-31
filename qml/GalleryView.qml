@@ -192,7 +192,9 @@ FocusScope {
             Layout.fillWidth: true; Layout.preferredHeight: 36; spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: photoLibrary.selectionCount > 0 ? qsTr("%Ln selected", "", photoLibrary.selectionCount) : photoLibrary.loading ? qsTr("Loading…") : qsTr("%Ln items", "", photoLibrary.count)
+                text: photoLibrary.selectionCount > 0 ? qsTr("%Ln selected", "", photoLibrary.selectionCount)
+                      : photoLibrary.loading ? qsTr("Loading…") + (photoLibrary.scannedCount ? " " + photoLibrary.scannedCount : "")
+                      : qsTr("%Ln items", "", photoLibrary.count)
                 textFormat: Text.PlainText; elide: Text.ElideMiddle; color: photoLibrary.selectionCount > 0 ? AppTheme.text : AppTheme.mutedText; font.pixelSize: 12
             }
             LiquidActionButton { visible: photoLibrary.selectionCount > 0; text: qsTr("Clear"); toolbarAction: true; materialForm: true; flat: true; onClicked: photoLibrary.clearSelection() }

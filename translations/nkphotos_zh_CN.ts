@@ -82,8 +82,8 @@
       <translation>无法创建编辑副本，请选择可访问的图片和目标文件夹。</translation>
     </message>
     <message>
-      <source>Could not save the editing copy. Choose another folder and try again.</source>
-      <translation>无法保存编辑副本，请选择其他文件夹后重试。</translation>
+      <source>Could not save the editing copy. Choose a new filename with the original extension.</source>
+      <translation>无法保存编辑副本，请使用新的文件名并保留原扩展名。</translation>
     </message>
     <message>
       <source>The source changed while copying. The copy was kept but was not sent to NkShot.</source>
@@ -1226,8 +1226,8 @@
       <translation>应用管理的文件已被照片应用之外的操作替换，未对其进行任何修改。</translation>
     </message>
     <message>
-      <source>This refresh reached its 20,000-file or 10-second indexing limit. Choose smaller source folders to include omitted files.</source>
-      <translation>本次刷新已达到 20,000 个文件或 10 秒的索引上限。请选择较小的来源文件夹，以纳入遗漏的文件。</translation>
+      <source>This refresh reached its indexing limit. Choose smaller source folders to include omitted files.</source>
+      <translation>本次刷新已达到索引上限。请选择较小的来源文件夹，以纳入遗漏的文件。</translation>
     </message>
     <message>
       <source>The library data directory could not be created.</source>

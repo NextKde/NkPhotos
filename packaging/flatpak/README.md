@@ -28,12 +28,13 @@ It is approximately 1.1 MB compressed / 5 MB installed, excluding the shared
 runtime. Exact checks and remaining release gates: [verification](../../docs/Verification.md).
 
 文件夹及图片通过门户选择，不授予全盘或主目录访问、不授予网络访问。
-明确点击“编辑”后，将副本经 Documents portal 授权给 `org.nextkde.nkshot`，
+明确点击“编辑”后，通过保存对话框只将新副本的独立文档授权给 `org.nextkde.nkshot`，
 再通过其 KDBusService `CommandLine` 调用 `--edit-existing`。只允许此固定编辑器；
 不运行 flatpak-spawn，不增加宿主辅助服务。
 
-File/folder portals authorize browsing. The editor copy is exported persistently
-so an editor can keep working after NkPhotos closes. Only that copy is granted
+File/folder portals authorize browsing. SaveFile requests an individual
+document for the editing copy. NkPhotos reuses that document ID and never
+delegates the directory grant. Ordinary paths use a persistent export. Only that copy is granted
 read/write access to the fixed NkShot identity. Missing editor and failed exports
 are visible. No automatic MIME/default-app changes or catalog publication.
 

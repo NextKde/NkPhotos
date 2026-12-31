@@ -33,6 +33,7 @@ class PhotoLibrary : public QAbstractListModel {
     Q_PROPERTY(QVariantList albums READ albums NOTIFY collectionsChanged)
     Q_PROPERTY(QVariantList memories READ memories NOTIFY collectionsChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
+    Q_PROPERTY(int scannedCount READ scannedCount NOTIFY scannedCountChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY operationChanged)
     Q_PROPERTY(double progress READ progress NOTIFY operationChanged)
     Q_PROPERTY(QString operationText READ operationText NOTIFY operationChanged)
@@ -75,11 +76,12 @@ class PhotoLibrary : public QAbstractListModel {
     QVariantList albums() const { return m_snapshot.albums; }
     QVariantList memories() const;
     bool loading() const { return m_loading; }
+    int scannedCount() const { return m_scannedCount; }
     bool busy() const { return m_busy; }
     double progress() const { return m_progress; }
     QString operationText() const { return m_operationText; }
     QVariantList operationResults() const;
-    QString message() const { return m_message; }
+    QString message() const { return m_message.isEmpty() ? m_scanMessage : m_message; }
     QStringList fileFilters() const;
     bool startupFolderEnabled() const;
     QUrl startupFolder() const;
@@ -98,6 +100,7 @@ class PhotoLibrary : public QAbstractListModel {
     Q_INVOKABLE void showAlbum(const QString &id);
     Q_INVOKABLE void showMemory(const QString &id);
     Q_INVOKABLE void openFiles(const QList<QUrl> &urls);
+    void openEditingCopy(const QUrl &url);
     // Viewing focus is independent of the stable-ID batch selection.
     Q_INVOKABLE void select(int index);
     Q_INVOKABLE void selectById(const QString &id);
@@ -139,6 +142,7 @@ class PhotoLibrary : public QAbstractListModel {
 signals:
     void changed();
     void foldersChanged();
+    void scannedCountChanged();
     void startupFolderChanged();
     void collectionsChanged();
     void selectionChanged();
@@ -157,7 +161,8 @@ private:
     void startNext();
     void applySnapshot(LibrarySnapshot result);
     void rebuild();
-    void scheduleScan();
+    enum class ScanScope { Library, EditingCopy };
+    void scheduleScan(ScanScope scope = ScanScope::Library);
     void startScan();
     void updateWatches();
     void persist();
@@ -171,7 +176,8 @@ private:
     LibrarySnapshot m_snapshot;
     QList<PhotoEntry> m_visible, m_sessionEntries;
     QList<QUrl> m_session;
-    QString m_mode = "all", m_collectionId, m_search, m_message;
+    QString m_mode = "all", m_collectionId, m_search, m_message, m_scanMessage;
+    int m_scannedCount = 0;
     QString m_dateFilter, m_mediaFilter = "all", m_dateView = "all";
     QUrl m_folder;
     QString m_selected, m_anchor;

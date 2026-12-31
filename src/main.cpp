@@ -140,7 +140,7 @@ int main(int argc, char **argv)
           }
         }
     });
-    QObject::connect(&editor,&EditorBridge::copyCreated,&library,[&](const QUrl &url) { library.openFiles({url}); });
+    QObject::connect(&editor, &EditorBridge::copyCreated, &library, &PhotoLibrary::openEditingCopy);
     auto loadUi = [&] {
       auto next = std::make_unique<QQmlApplicationEngine>();
       next->addImageProvider("photos", new ImageProvider(registry));

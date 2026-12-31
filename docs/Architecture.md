@@ -61,20 +61,33 @@ bounded video metadata on the serialized worker. `ffmpeg` generates a first-fram
 poster with bounded concurrency, output and elapsed time; no network URI is used.
 Dates use plugin-readable capture metadata when available and a labeled file-date
 fallback otherwise. This iteration does not add a dedicated EXIF library or person
-recognition. Supported codecs depend on the deployed runtime/extensions. Folder indexing has a
-20,000-file or 10-second per-refresh budget and up to 64 sources. Large sources
-that exhaust that budget can leave later sources unindexed; the UI reports the
-limit and asks for smaller folders. This iteration does not claim incremental
-continuation through arbitrarily large libraries.
+recognition. Supported codecs depend on the deployed runtime/extensions. The serial worker keeps a
+nonrecursive iterator open across SQLite batches of up to 128 media items or
+about 1.5 seconds of inspection. It reports committed counts and yields to
+explicit changes via cancellation and a fresh pass. The discovery limits per
+refresh are 64 sources, 20,000 media items, 100,000 file candidates and three
+minutes, checked between files. Final availability checks use each known path.
+A partial scan never implies deletion. Temporary file opens retain their own
+ten-second limit.
+
+来源索引在后台延续同一非递归迭代器，每 128 项或约 1.5 秒提交一批并更新计数。
+用户修改优先，随后自动重扫。每轮最多 64 个来源、2 万项媒体、10 万个候选文件，
+在文件之间检查三分钟预算。中断不会推断文件已删除。临时打开文件仍有单独的十秒预算。
 
 图片保留有界异步解码和缓存；视频/本地音乐使用 Qt Multimedia，信息与封面使用 runtime
 已有工具。拍摄日期不可读取时明确回退文件日期，不虚构 EXIF 或人物识别能力。
 
 ## Desktop integration / 桌面交接
 
-`EditorBridge` creates a unique editing copy and grants access through Documents
-portal where required, then invokes NkShot's supported entry point. A dispatch is
-not an editor-save event; the saved copy remains accessible if handoff fails.
+Edit suggests a fresh name in SaveFile. A portal destination must be a single
+document directly under its ID. Reuse this ID because re-adding a FUSE child
+descriptor can fail after dentry invalidation. Refuse nested paths so a directory
+ID can never reach GrantPermissions. Plain files use Documents.Add with a
+read/write descriptor for the copy. Only NkShot gets read/write access to the
+new file. A failed dispatch leaves the saved copy available.
+
+编辑通过保存对话框申请单文件授权。只复用独立副本的文档 ID，拒绝以目录 ID 授权。
+普通路径用副本的读写描述符导出。仅向 NkShot 授予副本的读写权限。
 `ShareBridge` requests the desktop's OpenFile chooser with a read-only descriptor,
 explicit application selection and asynchronous response/error handling. It subscribes
 to the request before dispatch to handle an early portal response. KF6WindowSystem
